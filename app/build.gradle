@@ -16,8 +16,8 @@ android {
         applicationId "com.reawork.tftpatcher"
         minSdk 26
         targetSdk 34
-        versionCode 52
-        versionName "2.7.1.a"
+        versionCode 60
+        versionName "2.7.9"
     }
 
     signingConfigs {

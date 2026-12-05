@@ -1,0 +1,7 @@
+{
+  "versionCode": 60,
+  "versionName": "2.7.9",
+  "minSupportedVersionCode": 0,
+  "downloadUrl": "https://github.com/EVWD1337/NinebotDebug",
+  "releaseNotes": "- 启动免责声明改为自绘深色弹窗\n- 保留倒卖与付费提醒及 F2z 110 Max 固件"
+}

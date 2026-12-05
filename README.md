@@ -32,7 +32,8 @@ IAP 写入、固件回滚和常用诊断功能。
 - 扫描到 `1RDA` / `1RDF` 后自动切换到 `Mmax2 110P`。
 - V1 使用原电压源 `0xB1`；V2 使用与保护板一致的 `0x33` 电压源。
 - 新增只修改速度显示的 `DIS_WMDLB25FKA0960_v601_speed.bin`。
-- 新增 F2z 110 MAX v865 DIS 原厂、显示解锁与独立兼容救砖固件。
+- 原 F2z v865 DIS 固件修正为 `F2z 110`。
+- 新增 `F2z 110 Max` DIS 2401 原厂与显示解锁固件。
 
 车型表位于：
 
@@ -50,8 +51,8 @@ app/src/main/java/com/reawork/tftpatcher/VehicleModelCatalog.java
 ## 当前版本
 
 ```text
-versionCode 52
-versionName 2.7.1.a
+versionCode 60
+versionName 2.7.9
 ```
 
 2.6.6 起，推荐 DIS 固件包含：
@@ -70,11 +71,18 @@ MZMIX2024 -> 原电压源 0xB1
 MZ3 30 -> MZ3 30 v2.37.8412
 Mmax2 110P -> Mmax2 110P v6.4.1
 MZ MIX 25 -> MZ MIX 25 v3.1.5
-F2z 110 MAX -> F2z 110 MAX v865
+F2z 110 -> F2z 110 v865
+F2z 110 Max -> F2z 110 Max v2401
 ```
 
-选择 `F2z 110 MAX` 后，“仅写入速度解锁”使用实车验证的
+选择 `F2z 110` 后，“仅写入速度解锁”使用实车验证的
 `F2Z_DIS_v865_25.bin`；“恢复原厂固件”使用 `F2Z_DIS_v865_stock.bin`。
+该型号还保留 `F2Z_DIS_v865_rescue.bin` 兼容救砖包和 v342 TFT 临时固件。
+
+选择 `F2z 110 Max` 后，“仅写入速度解锁”使用
+`F2Z_110MAX_DIS_2401_speed.bin`；“恢复原厂固件”使用
+`F2Z_110MAX_DIS_2401_stock.bin`。当前没有该型号的 TFT 和救砖资产，
+对应按钮会显示“暂无固件”。
 
 固件内定义：
 

@@ -3,6 +3,7 @@ package com.reawork.tftpatcher;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -30,6 +31,8 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.HorizontalScrollView;
@@ -65,7 +68,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String FIRMWARE_MZ3_30 = "MZ3 30";
     private static final String FIRMWARE_MMAX2_110P = "Mmax2 110P";
     private static final String FIRMWARE_MZMIX25 = "MZ MIX 25";
-    private static final String FIRMWARE_F2Z_110MAX = "F2z 110 MAX";
+    private static final String FIRMWARE_F2Z_110 = "F2z 110";
+    private static final String FIRMWARE_F2Z_110MAX = "F2z 110 Max";
     private static final String DIS_STOCK_ASSET =
             "DIS_WMDLB25FKA0960_v601_blueEncrypt.bin";
     private static final String DIS_STOCK_SHA256 =
@@ -123,24 +127,36 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String TFT_STOCK_SHA256 =
             "6610f143cc2c11b0ede7815db923e775f0751aea42653995b7eb063c02583bfa";
     private static final int TFT_ENCRYPTED_SIZE = 1791280;
-    private static final String F2Z_110MAX_TFT_ASSET =
+    // The previous F2z assets were originally named with an incorrect 110MAX
+    // suffix. Keep the legacy asset filename so existing app packages remain
+    // compatible, but map it only to the F2z 110 profile.
+    private static final String F2Z_110_TFT_ASSET =
             "F2Z_110MAX_TFT_v342.bin";
-    private static final String F2Z_110MAX_TFT_SHA256 =
+    private static final String F2Z_110_TFT_SHA256 =
             "65973f1858607d63f0a0f2e98580fcb1f835e1afc5280c5bcfcae788775acfc1";
-    private static final int F2Z_110MAX_TFT_ENCRYPTED_SIZE = 1791552;
-    private static final String F2Z_110MAX_DIS_STOCK_ASSET =
+    private static final int F2Z_110_TFT_ENCRYPTED_SIZE = 1791552;
+    private static final String F2Z_110_DIS_STOCK_ASSET =
             "F2Z_DIS_v865_stock.bin";
-    private static final String F2Z_110MAX_DIS_STOCK_SHA256 =
+    private static final String F2Z_110_DIS_STOCK_SHA256 =
             "67550fb0783ce6d202b0437d656d4a0c5049b34d567785166303061c66bea9d4";
-    private static final String F2Z_110MAX_DIS_RESCUE_ASSET =
+    private static final String F2Z_110_DIS_RESCUE_ASSET =
             "F2Z_DIS_v865_rescue.bin";
-    private static final String F2Z_110MAX_DIS_RESCUE_SHA256 =
+    private static final String F2Z_110_DIS_RESCUE_SHA256 =
             "3737f0a709b95820035c4f44ec458784eaab8545e5068dded0aa653a5baf72c9";
-    private static final String F2Z_110MAX_DIS_SPEED_ASSET =
+    private static final String F2Z_110_DIS_SPEED_ASSET =
             "F2Z_DIS_v865_25.bin";
-    private static final String F2Z_110MAX_DIS_SPEED_SHA256 =
+    private static final String F2Z_110_DIS_SPEED_SHA256 =
             "8ada27246f41818f41cc9333c0eff4798119b578fa7abb0e6c61165f21861672";
-    private static final int F2Z_110MAX_DIS_ENCRYPTED_SIZE = 412840;
+    private static final int F2Z_110_DIS_ENCRYPTED_SIZE = 412840;
+    private static final String F2Z_110MAX_DIS_2401_STOCK_ASSET =
+            "F2Z_110MAX_DIS_2401_stock.bin";
+    private static final String F2Z_110MAX_DIS_2401_STOCK_SHA256 =
+            "d75f06bab03a5d5c774066b00f5dfb3878c66dee5dfe8e1d795459dbad4740f2";
+    private static final String F2Z_110MAX_DIS_2401_SPEED_ASSET =
+            "F2Z_110MAX_DIS_2401_speed.bin";
+    private static final String F2Z_110MAX_DIS_2401_SPEED_SHA256 =
+            "30f8b20f906e0fbe3b8988970099cb7aa4873ebe4c53358f57671ee8e0fb37e0";
+    private static final int F2Z_110MAX_DIS_2401_ENCRYPTED_SIZE = 423320;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable finishScanRunnable = this::finishScan;
@@ -613,7 +629,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         addOperation(advancedCard, disSpeedButton, 8);
 
         disF2zRescueButton = createOperationButton(
-                "DIS · F2Z 110 MAX\nMZ2024 兼容救砖固件"
+                "DIS · F2z 110\nMZ2024 兼容救砖固件"
         );
         disF2zRescueButton.setEnabled(false);
         disF2zRescueButton.setVisibility(View.GONE);
@@ -936,20 +952,206 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isFinishing() || isDestroyed()) {
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("免责声明")
-                .setMessage(
-                        "本工具用于个人设备调试与固件维护。"
-                                + "固件写入可能导致仪表失效、车辆不可用或失去保修。\n\n"
-                                + "写入前请确认车辆型号、仪表方案和固件版本完全匹配。"
-                                + "标注为“第三方用户上传固件”的文件由使用者自行确认来源、"
-                                + "完整性和适用性。因选错型号或写入不匹配固件造成的后果，"
-                                + "由使用者自行承担。"
-                )
-                .setCancelable(false)
-                .setPositiveButton("我已知晓并继续", null)
-                .setNegativeButton("退出", (dialog, which) -> finishAndRemoveTask())
-                .show();
+
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(false);
+        dialog.setCanceledOnTouchOutside(false);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(24), dp(22), dp(24), dp(20));
+        card.setBackground(createDisclaimerBackground());
+        card.setElevation(dp(18));
+
+        LinearLayout badgeRow = new LinearLayout(this);
+        badgeRow.setOrientation(LinearLayout.HORIZONTAL);
+        badgeRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        View badgeDot = new View(this);
+        GradientDrawable badgeDotShape = new GradientDrawable();
+        badgeDotShape.setColor(Color.rgb(238, 75, 88));
+        badgeDotShape.setCornerRadius(dp(99));
+        badgeDot.setBackground(badgeDotShape);
+        badgeRow.addView(badgeDot, new LinearLayout.LayoutParams(dp(7), dp(7)));
+
+        TextView badge = new TextView(this);
+        badge.setText("SAFETY NOTICE");
+        badge.setTextColor(Color.rgb(238, 75, 88));
+        badge.setTextSize(10);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setLetterSpacing(0.16f);
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        badgeParams.leftMargin = dp(9);
+        badgeRow.addView(badge, badgeParams);
+        card.addView(badgeRow);
+
+        TextView title = new TextView(this);
+        title.setText("免责声明");
+        title.setTextColor(Color.rgb(248, 249, 251));
+        title.setTextSize(26);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(0.02f);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        titleParams.topMargin = dp(10);
+        card.addView(title, titleParams);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("写入固件前，请完整阅读以下说明");
+        subtitle.setTextColor(Color.rgb(143, 153, 169));
+        subtitle.setTextSize(12);
+        subtitle.setLetterSpacing(0.03f);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        subtitleParams.topMargin = dp(5);
+        card.addView(subtitle, subtitleParams);
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        TextView notice = new TextView(this);
+        notice.setText(
+                "本工具用于个人设备调试与固件维护。"
+                        + "固件写入可能导致仪表失效、车辆不可用或失去保修。\n\n"
+                        + "写入前请确认车辆型号、仪表方案和固件版本完全匹配。"
+                        + "标注为“第三方用户上传固件”的文件由使用者自行确认来源、"
+                        + "完整性和适用性。因选错型号或写入不匹配固件造成的后果，"
+                        + "由使用者自行承担。"
+        );
+        notice.setTextColor(Color.rgb(207, 214, 225));
+        notice.setTextSize(14);
+        notice.setLineSpacing(dp(5), 1f);
+        notice.setTypeface(Typeface.DEFAULT);
+        body.addView(notice, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        LinearLayout resellerWarning = new LinearLayout(this);
+        resellerWarning.setOrientation(LinearLayout.VERTICAL);
+        resellerWarning.setPadding(dp(16), dp(14), dp(16), dp(14));
+        resellerWarning.setBackground(createCardBackground(
+                Color.rgb(39, 21, 26),
+                Color.rgb(114, 43, 53),
+                16
+        ));
+
+        TextView warningLabel = new TextView(this);
+        warningLabel.setText("关于倒卖与付费");
+        warningLabel.setTextColor(Color.rgb(247, 111, 124));
+        warningLabel.setTextSize(11);
+        warningLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        warningLabel.setLetterSpacing(0.08f);
+        resellerWarning.addView(warningLabel);
+
+        TextView warningText = new TextView(this);
+        warningText.setText(
+                "倒卖狗死妈，倒卖狗的一切盈利行为与开发者无关，"
+                        + "如果你是付费拿到了，你被圈了。"
+        );
+        warningText.setTextColor(Color.rgb(244, 213, 218));
+        warningText.setTextSize(14);
+        warningText.setLineSpacing(dp(5), 1f);
+        LinearLayout.LayoutParams warningTextParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        warningTextParams.topMargin = dp(7);
+        resellerWarning.addView(warningText, warningTextParams);
+
+        LinearLayout.LayoutParams warningParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        warningParams.topMargin = dp(18);
+        body.addView(resellerWarning, warningParams);
+
+        ScrollView bodyScroll = new ScrollView(this);
+        bodyScroll.setFillViewport(false);
+        bodyScroll.setVerticalScrollBarEnabled(false);
+        bodyScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        bodyScroll.addView(body);
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        int bodyHeight = Math.min(dp(320), Math.max(dp(190), screenHeight - dp(360)));
+        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                bodyHeight
+        );
+        bodyParams.topMargin = dp(20);
+        card.addView(bodyScroll, bodyParams);
+
+        LinearLayout buttonRow = new LinearLayout(this);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button exitButton = createActionButton("退出", false);
+        exitButton.setOnClickListener(view -> {
+            dialog.dismiss();
+            finishAndRemoveTask();
+        });
+        LinearLayout.LayoutParams exitParams = new LinearLayout.LayoutParams(
+                0,
+                dp(52),
+                0.38f
+        );
+        exitParams.rightMargin = dp(6);
+        buttonRow.addView(exitButton, exitParams);
+
+        Button continueButton = createActionButton("我已知晓并继续", true);
+        continueButton.setOnClickListener(view -> dialog.dismiss());
+        LinearLayout.LayoutParams continueParams = new LinearLayout.LayoutParams(
+                0,
+                dp(52),
+                0.62f
+        );
+        continueParams.leftMargin = dp(6);
+        buttonRow.addView(continueButton, continueParams);
+
+        LinearLayout.LayoutParams buttonRowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        buttonRowParams.topMargin = dp(20);
+        card.addView(buttonRow, buttonRowParams);
+
+        dialog.setContentView(card);
+        dialog.setOnShowListener(ignored -> {
+            Window window = dialog.getWindow();
+            if (window == null) {
+                return;
+            }
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams windowParams = window.getAttributes();
+            windowParams.gravity = Gravity.CENTER;
+            windowParams.dimAmount = 0.78f;
+            window.setAttributes(windowParams);
+            int screenWidth = getResources().getDisplayMetrics().widthPixels;
+            int dialogWidth = Math.min(dp(430), Math.round(screenWidth * 0.92f));
+            window.setLayout(dialogWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
+        });
+        dialog.show();
+    }
+
+    private GradientDrawable createDisclaimerBackground() {
+        GradientDrawable background = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{
+                        Color.rgb(31, 24, 29),
+                        Color.rgb(16, 19, 27),
+                        Color.rgb(12, 15, 21)
+                }
+        );
+        background.setCornerRadius(dp(26));
+        background.setStroke(dp(1), Color.rgb(82, 53, 62));
+        return background;
     }
 
     private TextView createSectionLabel(String text) {
@@ -1159,6 +1361,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 FIRMWARE_MZ3_30,
                 FIRMWARE_MMAX2_110P,
                 FIRMWARE_MZMIX25,
+                FIRMWARE_F2Z_110,
                 FIRMWARE_F2Z_110MAX
         };
         for (String profile : profiles) {
@@ -1294,10 +1497,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         }
         if (disF2zRescueButton != null) {
             disF2zRescueButton.setVisibility(
-                    isF2zProfile() ? View.VISIBLE : View.GONE
+                    isF2z110Profile() ? View.VISIBLE : View.GONE
             );
             disF2zRescueButton.setEnabled(
-                    isF2zProfile()
+                    isF2z110Profile()
                             && client.isAuthenticated()
                             && !otaInProgress
                             && !lightCommandInProgress
@@ -1316,7 +1519,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         boolean hasTft = hasTftFirmwareForSelection();
         if (tftStockButton != null) {
             tftStockButton.setText(hasTft
-                    ? isF2zProfile()
+                    ? isF2z110Profile()
                     ? "TFT · 彩屏仪表\n写入临时固件 · v342"
                     : "TFT · 彩屏仪表\n恢复原厂固件 · v341"
                     : "TFT · 彩屏仪表\n暂无固件");
@@ -1364,8 +1567,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isMz3Profile()) {
             return "MZ3 30";
         }
-        if (isF2zProfile()) {
-            return "F2z 110 MAX v865";
+        if (isF2z110MaxProfile()) {
+            return "F2z 110 Max v2401";
+        }
+        if (isF2z110Profile()) {
+            return "F2z 110 v865";
         }
         return "MZMIX2024";
     }
@@ -1380,8 +1586,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isMzMix25Profile()) {
             return MZMIX25_STOCK_ASSET;
         }
-        if (isF2zProfile()) {
-            return F2Z_110MAX_DIS_STOCK_ASSET;
+        if (isF2z110MaxProfile()) {
+            return F2Z_110MAX_DIS_2401_STOCK_ASSET;
+        }
+        if (isF2z110Profile()) {
+            return F2Z_110_DIS_STOCK_ASSET;
         }
         if (isMzMixProfile()) {
             return DIS_STOCK_ASSET;
@@ -1399,8 +1608,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isMzMix25Profile()) {
             return MZMIX25_STOCK_SHA256;
         }
-        if (isF2zProfile()) {
-            return F2Z_110MAX_DIS_STOCK_SHA256;
+        if (isF2z110MaxProfile()) {
+            return F2Z_110MAX_DIS_2401_STOCK_SHA256;
+        }
+        if (isF2z110Profile()) {
+            return F2Z_110_DIS_STOCK_SHA256;
         }
         if (isMzMixProfile()) {
             return DIS_STOCK_SHA256;
@@ -1418,8 +1630,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isMzMix25Profile()) {
             return MZMIX25_SPEED_ASSET;
         }
-        if (isF2zProfile()) {
-            return F2Z_110MAX_DIS_SPEED_ASSET;
+        if (isF2z110MaxProfile()) {
+            return F2Z_110MAX_DIS_2401_SPEED_ASSET;
+        }
+        if (isF2z110Profile()) {
+            return F2Z_110_DIS_SPEED_ASSET;
         }
         if (isMzMixProfile()) {
             return DIS_SPEED_ASSET;
@@ -1437,8 +1652,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isMzMix25Profile()) {
             return MZMIX25_SPEED_SHA256;
         }
-        if (isF2zProfile()) {
-            return F2Z_110MAX_DIS_SPEED_SHA256;
+        if (isF2z110MaxProfile()) {
+            return F2Z_110MAX_DIS_2401_SPEED_SHA256;
+        }
+        if (isF2z110Profile()) {
+            return F2Z_110_DIS_SPEED_SHA256;
         }
         if (isMzMixProfile()) {
             return DIS_SPEED_SHA256;
@@ -1456,8 +1674,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isMzMix25Profile()) {
             return MZMIX25_ENCRYPTED_SIZE;
         }
-        if (isF2zProfile()) {
-            return F2Z_110MAX_DIS_ENCRYPTED_SIZE;
+        if (isF2z110MaxProfile()) {
+            return F2Z_110MAX_DIS_2401_ENCRYPTED_SIZE;
+        }
+        if (isF2z110Profile()) {
+            return F2Z_110_DIS_ENCRYPTED_SIZE;
         }
         if (isMzMixProfile()) {
             return DIS_ENCRYPTED_SIZE;
@@ -1510,8 +1731,16 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         return FIRMWARE_MZMIX25.equals(selectedFirmware);
     }
 
-    private boolean isF2zProfile() {
+    private boolean isF2z110Profile() {
+        return FIRMWARE_F2Z_110.equals(selectedFirmware);
+    }
+
+    private boolean isF2z110MaxProfile() {
         return FIRMWARE_F2Z_110MAX.equals(selectedFirmware);
+    }
+
+    private boolean isF2zProfile() {
+        return isF2z110Profile() || isF2z110MaxProfile();
     }
 
     private boolean isThirdPartySpeedProfile() {
@@ -1519,7 +1748,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private boolean hasTftFirmwareForSelection() {
-        return isMzMixProfile() || isF2zProfile();
+        return isMzMixProfile() || isF2z110Profile();
     }
 
     private boolean hasDisFirmwareForSelection() {
@@ -1527,8 +1756,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String tftAssetForSelection() {
-        if (isF2zProfile()) {
-            return F2Z_110MAX_TFT_ASSET;
+        if (isF2z110Profile()) {
+            return F2Z_110_TFT_ASSET;
         }
         if (isMzMixProfile()) {
             return TFT_STOCK_ASSET;
@@ -1537,8 +1766,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String tftSha256ForSelection() {
-        if (isF2zProfile()) {
-            return F2Z_110MAX_TFT_SHA256;
+        if (isF2z110Profile()) {
+            return F2Z_110_TFT_SHA256;
         }
         if (isMzMixProfile()) {
             return TFT_STOCK_SHA256;
@@ -1547,8 +1776,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private int tftEncryptedSizeForSelection() {
-        if (isF2zProfile()) {
-            return F2Z_110MAX_TFT_ENCRYPTED_SIZE;
+        if (isF2z110Profile()) {
+            return F2Z_110_TFT_ENCRYPTED_SIZE;
         }
         if (isMzMixProfile()) {
             return TFT_ENCRYPTED_SIZE;
@@ -1707,7 +1936,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         } else if ("1RDA".equals(code) || "1RDF".equals(code)) {
             targetProfile = FIRMWARE_MMAX2_110P;
         } else if ("0KDK".equals(code)) {
-            targetProfile = FIRMWARE_F2Z_110MAX;
+            targetProfile = FIRMWARE_F2Z_110;
         }
         if (targetProfile != null && !targetProfile.equals(selectedFirmware)) {
             selectedFirmware = targetProfile;
@@ -1888,7 +2117,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 case "6610f143cc2c11b0ede7815db923e775f0751aea42653995b7eb063c02583bfa":
                     return "TFT 原厂 v341";
                 case "65973f1858607d63f0a0f2e98580fcb1f835e1afc5280c5bcfcae788775acfc1":
-                    return "F2z 110 MAX TFT v342";
+                    return "F2z 110 TFT v342";
                 default:
                     return null;
             }
@@ -1914,6 +2143,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 return "MZ MIX 25 v3.1.5 原厂";
             case "c0023c8fbddc0ad9cc258203511becc8228633adf437f8a322c0b1369bc519bc":
                 return "MZ MIX 25 v3.1.5 第三方解速";
+            case "d75f06bab03a5d5c774066b00f5dfb3878c66dee5dfe8e1d795459dbad4740f2":
+                return "F2z 110 Max DIS 2401 原厂";
+            case "30f8b20f906e0fbe3b8988970099cb7aa4873ebe4c53358f57671ee8e0fb37e0":
+                return "F2z 110 Max DIS 2401 解速";
             default:
                 return null;
         }
@@ -2009,8 +2242,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private void confirmF2zRescueOta() {
-        if (!isF2zProfile()) {
-            status("F2Z救砖固件仅用于 F2z 110 MAX。");
+        if (!isF2z110Profile()) {
+            status("F2Z救砖固件仅用于 F2z 110。");
             return;
         }
         if (!client.isAuthenticated()) {
@@ -2033,10 +2266,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         (dialog, which) -> showFinalFirmwareConfirmation(
                                 "DIS 板 0x01",
                                 () -> loadAndStartDisOta(
-                                        F2Z_110MAX_DIS_RESCUE_ASSET,
-                                        F2Z_110MAX_DIS_RESCUE_SHA256,
+                                        F2Z_110_DIS_RESCUE_ASSET,
+                                        F2Z_110_DIS_RESCUE_SHA256,
                                         "F2Z救砖固件",
-                                        F2Z_110MAX_DIS_ENCRYPTED_SIZE
+                                        F2Z_110_DIS_ENCRYPTED_SIZE
                                 )
                         )
                 )
@@ -2501,7 +2734,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         executeTftOta(
                 tftAssetForSelection(),
                 tftSha256ForSelection(),
-                isF2zProfile() ? "F2z TFT v342 临时固件" : "TFT 原厂固件",
+                isF2z110Profile() ? "F2z 110 TFT v342 临时固件" : "TFT 原厂固件",
                 tftEncryptedSizeForSelection()
         );
     }
@@ -2737,7 +2970,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         disF2zRescueButton.setEnabled(
                 connected
                         && client.isAuthenticated()
-                        && isF2zProfile()
+                        && isF2z110Profile()
                         && !otaInProgress
                         && !lightCommandInProgress
         );

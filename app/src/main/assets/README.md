@@ -24,6 +24,8 @@ F2Z_110MAX_TFT_v342.bin
 F2Z_DIS_v865_stock.bin
 F2Z_DIS_v865_rescue.bin
 F2Z_DIS_v865_25.bin
+F2Z_110MAX_DIS_2401_stock.bin
+F2Z_110MAX_DIS_2401_speed.bin
 ```
 
 Time-voltage variants:
@@ -77,13 +79,23 @@ C0023C8FBDDC0AD9CC258203511BECC8228633ADF437F8A322C0B1369BC519BC
 
 8ADA27246F41818F41CC9333C0EFF4798119B578FA7ABB0E6C61165F21861672
   F2Z_DIS_v865_25.bin
+
+D75F06BAB03A5D5C774066B00F5DFB3878C66DEE5DFE8E1D795459DBAD4740F2
+  F2Z_110MAX_DIS_2401_stock.bin
+
+30F8B20F906E0FBE3B8988970099CB7AA4873EBE4C53358F57671EE8E0FB37E0
+  F2Z_110MAX_DIS_2401_speed.bin
 ```
 
 `F2Z_DIS_v865_stock.bin` keeps the original `RAW F2ZVCU` container and is used
-by “恢复原厂固件”. `F2Z_DIS_v865_rescue.bin` contains the same F2z v865
+by the `F2z 110` profile's “恢复原厂固件”. `F2Z_DIS_v865_rescue.bin` contains the same F2z v865
 payload but uses the MZ2024 `RAW MZMIXVC1` container for cross-flash recovery.
 `F2Z_DIS_v865_25.bin` is the vehicle-tested F2z v865 display-limit unlock and
 keeps the original `RAW F2ZVCU` container.
+
+`F2Z_110MAX_DIS_2401_stock.bin` and `F2Z_110MAX_DIS_2401_speed.bin` are the
+separate `F2z 110 Max` DIS 2401 pair. Both use the `RAW D3X2FCT` container.
+The speed image differs from stock by one payload byte plus its payload CRC.
 
 Custom firmware does not need to be copied into this directory. The application
 also supports Android's system document picker. Recommended-firmware buttons
