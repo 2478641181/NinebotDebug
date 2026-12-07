@@ -18,22 +18,6 @@ keystore.properties
 
 # Proprietary or locally obtained firmware
 app/src/main/assets/*.bin
-!app/src/main/assets/DIS_WMDLB25FKA0960_v601_blueEncrypt.bin
-!app/src/main/assets/DIS_WMDLB25FKA0960_v601_speed.bin
-!app/src/main/assets/DIS_WMDLB25FKA0960_v601_time_voltage_v1_blueEncrypt.bin
-!app/src/main/assets/DIS_WMDLB25FKA0960_v601_time_voltage_v2_index33_blueEncrypt.bin
-!app/src/main/assets/DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v1_blueEncrypt.bin
-!app/src/main/assets/DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v2_index33_blueEncrypt.bin
-!app/src/main/assets/MZ3_30_original.bin
-!app/src/main/assets/MZ3_30_speed.bin
-!app/src/main/assets/MMAX2_110P_stock.bin
-!app/src/main/assets/MMAX2_110P_speed.bin
-!app/src/main/assets/MZMIX25_stock.bin
-!app/src/main/assets/MZMIX25_speed.bin
-!app/src/main/assets/TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin
-!app/src/main/assets/DIS_v601_v4_Lighting_BLE_v6_blueEncrypt.bin
-!app/src/main/assets/FZ330_DIS_61358_stock.bin
-!app/src/main/assets/FZ330_DIS_61358_speed_v4.bin
 firmware/
 
 # Runtime and diagnostics

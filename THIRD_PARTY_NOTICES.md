@@ -10,11 +10,10 @@ Apache License 2.0.
 Ninebot, Segway-Ninebot, Mz MIX and related product names are trademarks of
 their respective owners. This repository is not an official Ninebot project.
 
-The repository includes only the firmware packages referenced by the built-in
-recommended-firmware buttons. Experimental boot-animation packages, extracted
-commercial assets and unrelated firmware are not included. Users remain
-responsible for obtaining and using any additional firmware only where they
-have the necessary rights and authorization.
+The repository does not include any firmware images. Firmware selection is
+performed by the user from local storage, and users remain responsible for
+obtaining and using any firmware only where they have the necessary rights and
+authorization.
 
 ## Protocol implementation
 

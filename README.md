@@ -1,46 +1,48 @@
 # 九号调试
 
-面向 Ninebot 仪表/主控的 Android BLE 工具，包含 Encryption2 认证、DIS/TFT/MCU
-IAP 写入、固件回滚和常用诊断功能。应用完全离线，不联网下载固件或版本信息。
+面向 Ninebot 车辆调试的 Android BLE 工具：Encryption2 认证、DIS / TFT / MCU 的
+IAP 刷写、常用诊断与灯光寄存器设置。
 
-> 本仓库包含应用源码和界面实际引用的推荐 DIS/TFT 固件。实验开机图、
-> 全屏动画和未引用的固件包不在仓库内。
+应用**完全离线**，**不内置任何固件**：所有固件均由用户通过系统文件选择器自备。
+
+> 本仓库只包含应用源码。固件镜像、APK、签名密钥、抓包与日志都不入库。
 
 ## 支持范围
 
 - 扫描 Ninebot BLE 广播，并支持无过滤扫描。
 - 根据车辆 SN 前四位显示车型名称和代号。
 - Encryption2 身份读取与临时配对认证。
-- “固件型号”位于“连接与认证”下方，切换型号时同步更新 DIS/TFT 固件操作。
-- 当前型号没有 TFT 内置固件时显示“暂无固件”并禁用 TFT 写入。
-- 从系统文件选择器加载自定义 DIS/TFT 固件，不限制固件文件大小。
-- 将现有可靠固件归类为“推荐固件”，与自定义文件使用相同的 IAP 流程。
+- **本地固件**：从系统文件选择器加载 DIS / TFT `.bin` 镜像后写入，不限制文件大小。
+- **MCU 主控**：从系统文件选择器加载 MCU `.bin` 镜像，按售后 App 的 IAP 引擎刷写。
+- MCU 目标地址可在 `0x02 / 0x20 / 0x21` 之间切换，也可一键探测。
+- 探测会读取 `0x28`（版本）与 `0x10`（料号），自动锁定应答地址。
+- 料号支持 7-bit 紧凑编码与 ASCII 两种格式；版本显示为 `V4.3.7 (0x437)`。
 - 所有固件写入均需要两次独立确认。
 - 刷写进度显示剩余时间估算，并根据实际包速率动态修正。
 - 应用启动时显示固件写入免责声明。
-- DIS 固件 IAP 写入与回滚。
-- TFT 固件 IAP 写入与回滚。
-- `WMDLB25FKA0960 v601` 与 `Z019CYX25E8C8297 v341` 的本地设备适配。
-- 固件版本选择：`MZMIX2024`、`未测试固件`、`MZ3 30`、
-  `Mmax2 110P` 与 `MZ MIX 25`。
-- 新增 `MZ3 30 v2.37.8412` 原厂与速度解锁固件。
-- 新增 `Mmax2 110P v6.4.1` 原厂与解速固件。
-- 新增 `MZ MIX 25 v3.1.5` 原厂与解速固件。
-- 用户上传的解速固件在按钮下方标注“第三方用户上传固件”。
-- 扫描到 `4LDA` / `4LDB` 车辆后自动切换到 `MZ3 30` 方案，仍可手动选择其它方案。
-- 扫描到 `2PDE` 后自动切换到 `MZ MIX 25`。
-- 扫描到 `1RDA` / `1RDF` 后自动切换到 `Mmax2 110P`。
-- V1 使用原电压源 `0xB1`；V2 使用与保护板一致的 `0x33` 电压源。
-- 新增只修改速度显示的 `DIS_WMDLB25FKA0960_v601_speed.bin`。
-- 原 F2z v865 DIS 固件修正为 `F2z 110`。
-- 新增 `F2z 110 Max` DIS 2401 原厂与显示解锁固件。
-- 新增 `FZ330` DIS 61358 原厂与显示解锁固件，识别码 `36DC` 自动选择，仍可手动切换。
-- 新增 MZMIX2024 P 档灯、行车灯及功率爆闪设置，其他型号隐藏灯光区域。
-- 设置和贡献人员使用独立页面；连接操作与固件工具重新整理。
-- 新增「MCU 主控」区：按售后 App 协议选择本地 MCU `.bin` 镜像并刷写。
-- MCU 目标地址 0x02 / 0x20 / 0x21 可手动切换，也可一键探测（读 0x28 版本、0x10 料号）。
-- MCU 刷写走 trans_mode=1：BEGIN(7) → WRITE(8，定长 128B 末包补零) → CRC(9，16 位补和) → RESET(10)。
-- 已移除云端版本检查与 APK/固件下载，删除 `VersionChecker`、`version.json` 与 INTERNET 权限。
+- 灯光设置：P 档灯、行车灯、功率诊断与功率爆闪（运行时寄存器写入）。
+- 设置和贡献人员使用独立页面。
+
+## 刷写协议
+
+```text
+DIS 板 0x01   trans_mode=1  128 字节定长帧
+TFT 板 0x23   trans_mode=5  128 字节 + MD5 头，断点续传
+MCU 板 0x02 / 0x20 / 0x21   128 字节定长帧，末包补零
+```
+
+通用 IAP 时序（与售后 App 一致）：
+
+```text
+BEGIN  cmd 7  idx 0   4 字节小端文件长度（trans_mode=3 时追加 16 字节 MD5）
+WRITE  cmd 8  idx N   128 字节定长帧，逐包等待应答
+CRC    cmd 9  idx 0   补和校验（DIS 32 位；MCU 只写 16 位补和）
+RESET  cmd 10 idx 0   data [00]，部件自行重启
+```
+
+MCU 在售后配置里 `reset=true`，收到 RESET 后自行重启，刷完蓝牙掉线属正常现象。
+
+## 车型表
 
 车型表位于：
 
@@ -49,86 +51,21 @@ app/src/main/java/com/reawork/tftpatcher/VehicleModelCatalog.java
 ```
 
 扫描时车辆广播名通常是 SN，例如 `0WDAB2422J3513`。车型表使用前四位
-`0WDA` 匹配 `MzMIX 2024`。如果同一代号对应多个车型，会合并显示。车型名称和
-代号可以直接在 `VehicleModelCatalog.java` 的手动维护区修改。
-
-推荐 DIS 列表最后一项为“恢复原厂固件”。推荐 TFT 只保留原厂恢复版，
-内置自定义图片/动画包已移除。
+`0WDA` 匹配 `MzMIX 2024`。同一代号对应多个车型时合并显示。
 
 ## 当前版本
 
 ```text
-versionCode 72
-versionName 2.9.0
-```
-
-2.6.6 起，推荐 DIS 固件包含：
-
-```text
-MZMIX2024 仅写入速度解锁固件
-```
-
-该固件只解除速度显示上限，不包含时间电压或灯条修改。
-
-固件下拉框提供：
-
-```text
-MZMIX2024 -> 原电压源 0xB1
-未测试固件 -> 修正电压源 0x33
-MZ3 30 -> MZ3 30 v2.37.8412
-Mmax2 110P -> Mmax2 110P v6.4.1
-MZ MIX 25 -> MZ MIX 25 v3.1.5
-F2z 110 -> F2z 110 v865
-F2z 110 Max -> F2z 110 Max v2401
-```
-
-选择 `F2z 110` 后，“仅写入速度解锁”使用实车验证的
-`F2Z_DIS_v865_25.bin`；“恢复原厂固件”使用 `F2Z_DIS_v865_stock.bin`。
-该型号还保留 `F2Z_DIS_v865_rescue.bin` 兼容救砖包和 v342 TFT 临时固件。
-
-选择 `F2z 110 Max` 后，“仅写入速度解锁”使用
-`F2Z_110MAX_DIS_2401_speed.bin`；“恢复原厂固件”使用
-`F2Z_110MAX_DIS_2401_stock.bin`。当前没有该型号的 TFT 和救砖资产，
-对应按钮会显示“暂无固件”。
-
-固件内定义：
-
-```text
-0xB1 = 177，rVrlaVoltage / vcu_sys_volt
-0x33 = 51，交换数据属性索引，2 字节，单位 0.01 V
-```
-
-`0x33` 的属性记录位于 `0x20003238`，数据偏移 `0x66`，运行时地址
-`0x20015B4E`；`sub_39030` 对该索引执行直接交换数据读取。
-
-选择版本后，按钮会加载对应固件，并统一使用 `MZMIX2024` 前缀：
-
-```text
-MZMIX2024 写入原厂 + 时间电压 V1
-MZMIX2024 写入原厂 + 未测试固件
-MZMIX2024 写入显示解锁 + 时间电压 V1
-MZMIX2024 写入显示解锁 + 未测试固件
+versionCode 73
+versionName 2.9.1
 ```
 
 ## 不包含的内容
 
-以下文件不会提交到 GitHub：
-
+- 任何固件镜像（`app/src/main/assets/` 不再有 `.bin`）。
 - APK、AAB 和 Gradle 构建缓存。
 - Android KeyStore、签名密钥及 `keystore.properties`。
 - BLE 抓包、车辆序列号、日志和个人数据。
-- 未引用的固件、实验开机图和逆向分析生成资源。
-
-“推荐固件”按钮会读取本仓库 `assets/` 中的推荐固件包。
-“自定义固件文件”按钮使用 Android 系统文件选择器读取用户提供的文件。
-自定义固件不需要复制到项目中。推荐固件目录位于：
-
-```text
-app/src/main/assets/
-```
-
-所需文件名和 SHA-256 参见
-[`app/src/main/assets/README.md`](app/src/main/assets/README.md)。
 
 ## 构建
 
@@ -176,25 +113,19 @@ keyPassword=change-me
 
 ```text
 app/src/main/java/com/reawork/tftpatcher/
-  VehicleHandshakeActivity.java  扫描、认证、固件选择与 IAP 操作
-  VehicleBleClient.java          GATT、协议帧、OTA 与 RGB 属性
+  VehicleHandshakeActivity.java  扫描、认证、本地固件 / MCU / 灯光操作
+  VehicleBleClient.java          GATT、协议帧、DIS/TFT/MCU IAP
+  McuIdentity.java               MCU 版本与 7-bit 料号解析
   NinebotEncryption2.java        Encryption2 会话加密
-  NinebotTea.java                DIS/TFT OTA 容器加密
   PairingKeyStore.java           Android KeyStore 本地密钥保存
-  SplashActivity.java            启动页
+  SplashActivity.java            启动页（无联网检查）
   ColorWheelView.java            RGB 色轮控件
 ```
 
 ## 安全说明
 
-固件写入会影响车辆设备。提交前请确认目标板 ID、设备型号和固件包匹配。
-本项目只随源码分发界面实际引用的推荐固件；使用自定义固件时应自行确认来源和权限。
+固件写入会影响车辆设备。刷写前请确认目标板 ID、车型、料号与固件版本一致：
 
-项目历史中的自定义 TFT 启动钩子实验包已知可能导致 TFTAPP 无法完成启动，
-并连带使仪表本地 BLE 服务不可用。该实验固件不属于源代码发行内容，也不要通过
-GitHub Releases 分发。
-
-## 许可证
-
-应用源代码使用 [MIT License](LICENSE)。AndroidX/Material 组件及 Ninebot
-相关名称、协议和固件仍归各自权利人所有。
+- DIS / TFT 刷错通常还能通过 BLE 重刷；
+- MCU 刷坏无法用 BLE 恢复，需要拆机重烧；
+- 刷写期间保持车辆上电，不要锁车或断开蓝牙。
