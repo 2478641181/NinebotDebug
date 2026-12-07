@@ -54,7 +54,7 @@ app/src/main/java/com/reawork/tftpatcher/VehicleModelCatalog.java
 ## 当前版本
 
 ```text
-versionCode 70
+versionCode 71
 versionName 2.8.0
 ```
 
