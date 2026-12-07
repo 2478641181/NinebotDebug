@@ -33,7 +33,7 @@ public final class VehicleModelCatalog {
         add("0KDK", "F2z110 MAX");
         add("0MDA", "Cz90");
         add("26DA", "Fz1 60");
-        add("36DC", "Fz3 30");
+        add("36DC", "FZ330");
         add("36DB", "Fz3 110");
         add("3QDB", "Fz5 110");
         add("4LDA", "Mz3 30");

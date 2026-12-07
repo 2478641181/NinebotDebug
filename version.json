@@ -1,7 +1,7 @@
 {
-  "versionCode": 60,
-  "versionName": "2.7.9",
+  "versionCode": 70,
+  "versionName": "2.8.0",
   "minSupportedVersionCode": 0,
-  "downloadUrl": "https://github.com/EVWD1337/NinebotDebug",
-  "releaseNotes": "- 启动免责声明改为自绘深色弹窗\n- 保留倒卖与付费提醒及 F2z 110 Max 固件"
+  "downloadUrl": "https://github.com/EVWD1337/NinebotDebug/releases/download/v2.8.0/%E4%B9%9D%E5%8F%B7%E8%B0%83%E8%AF%95_2.8.0.apk",
+  "releaseNotes": "- 新增 FZ330 原厂与显示解锁固件，识别码 36DC 自动选择\n- 优化连接、固件列表及独立设置页面\n- 新增 MZMIX2024 灯光设置并更新贡献人员说明"
 }

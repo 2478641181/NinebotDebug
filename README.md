@@ -34,6 +34,9 @@ IAP 写入、固件回滚和常用诊断功能。
 - 新增只修改速度显示的 `DIS_WMDLB25FKA0960_v601_speed.bin`。
 - 原 F2z v865 DIS 固件修正为 `F2z 110`。
 - 新增 `F2z 110 Max` DIS 2401 原厂与显示解锁固件。
+- 新增 `FZ330` DIS 61358 原厂与显示解锁固件，识别码 `36DC` 自动选择，仍可手动切换。
+- 新增 MZMIX2024 P 档灯、行车灯及功率爆闪设置，其他型号隐藏灯光区域。
+- 设置和贡献人员使用独立页面；连接操作与固件工具重新整理。
 
 车型表位于：
 
@@ -51,8 +54,8 @@ app/src/main/java/com/reawork/tftpatcher/VehicleModelCatalog.java
 ## 当前版本
 
 ```text
-versionCode 60
-versionName 2.7.9
+versionCode 70
+versionName 2.8.0
 ```
 
 2.6.6 起，推荐 DIS 固件包含：

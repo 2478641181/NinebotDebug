@@ -35,6 +35,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -66,6 +67,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String FIRMWARE_MZMIX_V1 = "MZMIX2024";
     private static final String FIRMWARE_MZMIX_V2 = "未测试固件";
     private static final String FIRMWARE_MZ3_30 = "MZ3 30";
+    private static final String FIRMWARE_FZ330 = "FZ330";
     private static final String FIRMWARE_MMAX2_110P = "Mmax2 110P";
     private static final String FIRMWARE_MZMIX25 = "MZ MIX 25";
     private static final String FIRMWARE_F2Z_110 = "F2z 110";
@@ -104,6 +106,15 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String MZ3_30_SPEED_SHA256 =
             "120cae28f60ea52fcf0f595800867916f84127822aebfc741eb09438649a6d24";
     private static final int MZ3_30_ENCRYPTED_SIZE = 418104;
+    private static final String FZ330_DIS_STOCK_ASSET =
+            "FZ330_DIS_61358_stock.bin";
+    private static final String FZ330_DIS_STOCK_SHA256 =
+            "87b9c481a582a1d8f7ee98728470778fda569b98ef75d44415e075ffdbc2d86d";
+    private static final String FZ330_DIS_SPEED_ASSET =
+            "FZ330_DIS_61358_speed_v4.bin";
+    private static final String FZ330_DIS_SPEED_SHA256 =
+            "911364703f9833233b3b25f21ce02428cae53942d85f029fe1f1bcb85bf0f7f0";
+    private static final int FZ330_DIS_ENCRYPTED_SIZE = 404728;
     private static final String MMAX2_110P_STOCK_ASSET =
             "MMAX2_110P_stock.bin";
     private static final String MMAX2_110P_STOCK_SHA256 =
@@ -168,6 +179,14 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private Button scanButton;
     private Button unfilteredScanButton;
     private Button pairButton;
+    private Button pBreathColorButton;
+    private Button runningLightButton;
+    private Button powerDiagnosticButton;
+    private PowerDiagnosticDialog powerDiagnosticDialog;
+    private PowerPeakDialog powerPeakDialog;
+    private long powerPeakOpenEpoch;
+    private Button pBreathFirmwareButton;
+    private LinearLayout lightingSection;
     private TextInputLayout firmwareSelector;
     private MaterialAutoCompleteTextView firmwareDropdown;
     private PopupWindow firmwarePopup;
@@ -192,8 +211,6 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private TextView progressFileNameView;
     private TextView progressPercentView;
     private TextView progressDetailView;
-    private TextView navHomeView;
-    private TextView navOperationView;
     private LinearLayout progressGroup;
     private ProgressBar progressBar;
     private CheckBox autoRestartCheck;
@@ -210,6 +227,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private int otaProgressLastPacket;
     private double otaSmoothedMsPerPacket;
     private int lastHandleLightColor = 0xFFFF40A0;
+    private final LightingProtocol.State[] lastLighting = {
+            LightingProtocol.defaultState(LightingProtocol.PARKING),
+            LightingProtocol.defaultState(LightingProtocol.RUNNING)
+    };
     private byte[] selectedDisFirmware;
     private byte[] selectedTftFirmware;
     private String selectedDisFirmwareName = "";
@@ -280,27 +301,18 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         ));
 
         TextView title = new TextView(this);
-        title.setText("操作");
+        title.setText("九号调试");
         title.setTextColor(Color.rgb(245, 247, 250));
         title.setTextSize(29);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         headerText.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("完成握手后可操作仪表");
+        subtitle.setText("连接车辆，调整灯光");
         subtitle.setTextColor(Color.rgb(132, 142, 158));
         subtitle.setTextSize(14);
         subtitle.setPadding(0, dp(4), 0, 0);
         headerText.addView(subtitle);
-
-        TextView menuButton = createHeaderIconButton("☰");
-        menuButton.setOnClickListener(view -> showQuickMenuDialog(scroll));
-        LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(
-                dp(46),
-                dp(46)
-        );
-        menuParams.leftMargin = dp(12);
-        header.addView(menuButton, menuParams);
 
         LinearLayout deviceCard = new LinearLayout(this);
         deviceCard.setOrientation(LinearLayout.HORIZONTAL);
@@ -496,7 +508,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         progressDetailView.setPadding(0, dp(8), 0, 0);
         progressGroup.addView(progressDetailView);
 
-        View settingsAnchor = createSectionLabel("连接与认证");
+        View settingsAnchor = createSectionLabel("车辆连接");
         root.addView(settingsAnchor);
 
         LinearLayout connectionCard = new LinearLayout(this);
@@ -512,36 +524,28 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        scanButton = createActionButton("扫描附近车辆", false);
+        scanButton = createActionButton("扫描车辆", true);
         scanButton.setTextSize(13);
         scanButton.setOnClickListener(view -> startScan());
 
-        unfilteredScanButton = createActionButton("无过滤扫描", false);
+        unfilteredScanButton = createActionButton("全部设备", false);
         unfilteredScanButton.setTextSize(13);
         unfilteredScanButton.setOnClickListener(view -> startUnfilteredScan());
-        addTwoColumnActions(
-                connectionCard,
-                scanButton,
-                unfilteredScanButton,
-                8
-        );
-
-        pairButton = createActionButton("临时配对认证", false);
+        pairButton = createActionButton("配对认证", false);
         pairButton.setTextSize(13);
         pairButton.setEnabled(false);
         pairButton.setOnClickListener(view -> confirmPairing());
-        addAction(connectionCard, pairButton, 8);
+        addTwoColumnActions(connectionCard, scanButton, pairButton, 8);
 
-        TextView scanNote = new TextView(this);
-        scanNote.setText(
-                "车型名称按车辆 SN 前四位匹配；"
-                        + "无过滤扫描会显示全部 BLE 广播，不会自动连接。"
-        );
-        scanNote.setTextColor(Color.rgb(122, 132, 148));
-        scanNote.setTextSize(11);
-        scanNote.setLineSpacing(dp(2), 1f);
-        scanNote.setPadding(dp(6), dp(4), dp(6), 0);
-        connectionCard.addView(scanNote);
+        unfilteredScanButton.setContentDescription("扫描全部 BLE 广播");
+        disconnectButton = createActionButton("断开连接", false);
+        disconnectButton.setEnabled(false);
+        disconnectButton.setOnClickListener(view -> {
+            client.disconnect();
+            updateConnectionUi(false);
+        });
+        addTwoColumnActions(connectionCard, unfilteredScanButton, disconnectButton, 0);
+
 
         root.addView(createSectionLabel("固件型号"));
 
@@ -564,8 +568,50 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        View operationAnchor = createSectionLabel("操作列表");
-        root.addView(operationAnchor);
+        lightingSection = new LinearLayout(this);
+        lightingSection.setOrientation(LinearLayout.VERTICAL);
+        lightingSection.setVisibility(FIRMWARE_MZMIX_V1.equals(selectedFirmware)
+                ? View.VISIBLE : View.GONE);
+        root.addView(lightingSection, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        lightingSection.addView(createSectionLabel("灯光设置"));
+        LinearLayout pBreathCard = new LinearLayout(this);
+        pBreathCard.setOrientation(LinearLayout.VERTICAL);
+        pBreathCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+        pBreathCard.setBackground(createCardBackground(
+                Color.rgb(13, 16, 22), Color.rgb(39, 43, 54), 22
+        ));
+        lightingSection.addView(pBreathCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        TextView pBreathHelp = new TextView(this);
+        pBreathHelp.setText("P 档与行车灯独立设置 · 支持功率爆闪");
+        pBreathHelp.setTextColor(Color.rgb(145, 154, 169));
+        pBreathHelp.setTextSize(12);
+        pBreathHelp.setLineSpacing(dp(3), 1f);
+        pBreathHelp.setPadding(dp(6), dp(2), dp(6), dp(10));
+        pBreathCard.addView(pBreathHelp);
+        pBreathFirmwareButton = createOperationButton(
+                "灯效固件 v6\nMZMIX2024 · DIS v601"
+        );
+        pBreathFirmwareButton.setEnabled(false);
+        pBreathFirmwareButton.setOnClickListener(view -> confirmPBreathFirmwareOta());
+
+        pBreathColorButton = createActionButton("P 档灯", false);
+        pBreathColorButton.setEnabled(false);
+        pBreathColorButton.setOnClickListener(view -> showLightingPicker(LightingProtocol.PARKING));
+        runningLightButton = createActionButton("行车灯", false);
+        runningLightButton.setEnabled(false);
+        runningLightButton.setOnClickListener(view -> showLightingPicker(LightingProtocol.RUNNING));
+        addTwoColumnActions(pBreathCard, pBreathColorButton, runningLightButton, 8);
+        powerDiagnosticButton = createActionButton("功率诊断", false);
+        powerDiagnosticButton.setEnabled(false);
+        powerDiagnosticButton.setOnClickListener(view -> showPowerDiagnostic());
+        addAction(pBreathCard, powerDiagnosticButton, 0);
+        addCollapsibleSection(pBreathCard, "配套固件", pBreathFirmwareButton);
 
         LinearLayout operationCard = new LinearLayout(this);
         operationCard.setOrientation(LinearLayout.VERTICAL);
@@ -575,10 +621,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 Color.rgb(43, 47, 58),
                 24
         ));
-        root.addView(operationCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
+        addCollapsibleSection(root, "原厂固件", operationCard);
 
         operationModelView = new TextView(this);
         operationModelView.setText(
@@ -606,8 +649,6 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         tftStockButton.setOnClickListener(view -> confirmTftOta());
         addOperation(operationCard, tftStockButton, 0);
 
-        root.addView(createSectionLabel("固件列表"));
-
         LinearLayout advancedCard = new LinearLayout(this);
         advancedCard.setOrientation(LinearLayout.VERTICAL);
         advancedCard.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -616,10 +657,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 Color.rgb(39, 43, 54),
                 22
         ));
-        root.addView(advancedCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
+        addCollapsibleSection(root, "其他固件", advancedCard);
 
         disSpeedButton = createOperationButton(
                 "DIS · 仪表控制器\nMZMIX2024 · 仅写入速度解锁"
@@ -667,8 +705,6 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         disStockVoltageButton.setOnClickListener(view -> confirmDisVoltageOta(true));
         addOperation(advancedCard, disStockVoltageButton, 8);
 
-        root.addView(createSectionLabel("自定义固件文件"));
-
         LinearLayout customCard = new LinearLayout(this);
         customCard.setOrientation(LinearLayout.VERTICAL);
         customCard.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -677,51 +713,34 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 Color.rgb(39, 43, 54),
                 22
         ));
-        root.addView(customCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
+        addCollapsibleSection(root, "本地固件", customCard);
 
         customFirmwareInfo = new TextView(this);
-        customFirmwareInfo.setText("尚未选择固件文件。");
+        customFirmwareInfo.setText("未选择文件");
         customFirmwareInfo.setTextColor(Color.rgb(145, 154, 169));
         customFirmwareInfo.setTextSize(12);
         customFirmwareInfo.setLineSpacing(dp(3), 1f);
         customFirmwareInfo.setPadding(dp(6), dp(2), dp(6), dp(10));
         customCard.addView(customFirmwareInfo);
 
-        selectDisFirmwareButton = createActionButton("选择 DIS 固件文件", false);
+        selectDisFirmwareButton = createActionButton("选择 DIS", false);
         selectDisFirmwareButton.setEnabled(false);
         selectDisFirmwareButton.setOnClickListener(view -> chooseFirmwareFile(false));
-        addAction(customCard, selectDisFirmwareButton, 8);
 
-        writeSelectedDisButton = createActionButton("写入所选 DIS 固件", true);
+        writeSelectedDisButton = createActionButton("写入 DIS", true);
         writeSelectedDisButton.setEnabled(false);
         writeSelectedDisButton.setOnClickListener(view -> confirmSelectedFirmwareOta(false));
-        addAction(customCard, writeSelectedDisButton, 8);
+        addTwoColumnActions(customCard, selectDisFirmwareButton, writeSelectedDisButton, 8);
 
-        selectTftFirmwareButton = createActionButton("选择 TFT 固件文件", false);
+        selectTftFirmwareButton = createActionButton("选择 TFT", false);
         selectTftFirmwareButton.setEnabled(false);
         selectTftFirmwareButton.setOnClickListener(view -> chooseFirmwareFile(true));
-        addAction(customCard, selectTftFirmwareButton, 8);
 
-        writeSelectedTftButton = createActionButton("写入所选 TFT 固件", true);
+        writeSelectedTftButton = createActionButton("写入 TFT", true);
         writeSelectedTftButton.setEnabled(false);
         writeSelectedTftButton.setOnClickListener(view -> confirmSelectedFirmwareOta(true));
-        addAction(customCard, writeSelectedTftButton, 0);
+        addTwoColumnActions(customCard, selectTftFirmwareButton, writeSelectedTftButton, 0);
 
-        root.addView(createSectionLabel("连接管理"));
-
-        disconnectButton = createActionButton("断开车辆连接", false);
-        disconnectButton.setEnabled(false);
-        disconnectButton.setOnClickListener(view -> {
-            client.disconnect();
-            updateConnectionUi(false);
-        });
-        addAction(root, disconnectButton, 0);
-
-        View logAnchor = createSectionLabel("运行记录");
-        root.addView(logAnchor);
         reportView = new TextView(this);
         reportView.setText("READY");
         reportView.setTextIsSelectable(true);
@@ -736,22 +755,45 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 Color.rgb(38, 46, 58),
                 18
         ));
-        root.addView(reportView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
+        addCollapsibleSection(root, "运行记录", reportView);
 
         shell.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f
         ));
-        shell.addView(createBottomNavigation(
-                scroll,
-                header,
-                operationAnchor
-        ));
+        shell.addView(createBottomNavigation(scroll));
         return shell;
+    }
+
+    private void addCollapsibleSection(LinearLayout parent, String title, View content) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        sectionParams.topMargin = dp(10);
+        parent.addView(section, sectionParams);
+        Button header = createActionButton(title + "  ›", false);
+        header.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        header.setTextSize(13);
+        header.setContentDescription(title + "，点击展开");
+        section.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+        ));
+        content.setVisibility(View.GONE);
+        LinearLayout.LayoutParams contentParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                content instanceof Button ? dp(68) : ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        contentParams.topMargin = dp(6);
+        section.addView(content, contentParams);
+        header.setOnClickListener(view -> {
+            boolean expanded = content.getVisibility() != View.VISIBLE;
+            content.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            header.setText(title + (expanded ? "  ⌄" : "  ›"));
+            header.setContentDescription(title + (expanded ? "，点击收起" : "，点击展开"));
+        });
     }
 
     private TextView createHeaderIconButton(String text) {
@@ -852,11 +894,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         ));
     }
 
-    private LinearLayout createBottomNavigation(
-            ScrollView scroll,
-            View homeAnchor,
-            View operationAnchor
-    ) {
+    private LinearLayout createBottomNavigation(ScrollView scroll) {
         LinearLayout navigation = new LinearLayout(this);
         navigation.setOrientation(LinearLayout.HORIZONTAL);
         navigation.setGravity(Gravity.CENTER);
@@ -867,20 +905,16 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 0
         ));
 
-        navHomeView = createNavigationItem("⌂\n首页");
-        navOperationView = createNavigationItem("▣\n操作");
-        navigation.addView(navHomeView, weightedNavigationParams());
-        navigation.addView(navOperationView, weightedNavigationParams());
+        TextView home = createNavigationItem("⌂\n连接");
+        TextView settings = createNavigationItem("⚙\n设置");
+        settings.setContentDescription("设置");
+        styleNavigationItem(home, true);
+        styleNavigationItem(settings, false);
+        navigation.addView(home, weightedNavigationParams());
+        navigation.addView(settings, weightedNavigationParams());
 
-        navHomeView.setOnClickListener(view -> {
-            setActiveNavigation("home");
-            scroll.smoothScrollTo(0, 0);
-        });
-        navOperationView.setOnClickListener(view -> {
-            setActiveNavigation("operation");
-            scrollToSection(scroll, operationAnchor);
-        });
-        setActiveNavigation("operation");
+        home.setOnClickListener(view -> scroll.smoothScrollTo(0, 0));
+        settings.setOnClickListener(view -> openSettings());
         return navigation;
     }
 
@@ -903,11 +937,6 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         );
     }
 
-    private void setActiveNavigation(String active) {
-        styleNavigationItem(navHomeView, "home".equals(active));
-        styleNavigationItem(navOperationView, "operation".equals(active));
-    }
-
     private void styleNavigationItem(TextView item, boolean active) {
         if (item == null) {
             return;
@@ -923,29 +952,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         ));
     }
 
-    private void scrollToSection(ScrollView scroll, View section) {
-        if (section == null) {
-            return;
-        }
-        scroll.post(() -> scroll.smoothScrollTo(
-                0,
-                Math.max(0, section.getTop() - dp(8))
-        ));
-    }
-
-    private void showQuickMenuDialog(ScrollView scroll) {
-        new AlertDialog.Builder(this)
-                .setTitle("九号调试")
-                .setMessage(
-                        "DIS 与 TFT 仪表固件写入工具\n\n"
-                                + "请先完成车辆握手，再执行写入操作。"
-                )
-                .setPositiveButton("返回顶部", (dialog, which) -> {
-                    setActiveNavigation("home");
-                    scroll.smoothScrollTo(0, 0);
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+    private void openSettings() {
+        if (isFinishing() || isDestroyed()) return;
+        startActivity(new Intent(this, SettingsActivity.class));
+        overridePendingTransition(R.anim.settings_page_enter, R.anim.settings_page_exit);
     }
 
     private void showStartupDisclaimer() {
@@ -976,7 +986,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         badgeRow.addView(badgeDot, new LinearLayout.LayoutParams(dp(7), dp(7)));
 
         TextView badge = new TextView(this);
-        badge.setText("SAFETY NOTICE");
+        badge.setText("使用前须知");
         badge.setTextColor(Color.rgb(238, 75, 88));
         badge.setTextSize(10);
         badge.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1003,7 +1013,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         card.addView(title, titleParams);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("写入固件前，请完整阅读以下说明");
+        subtitle.setText("确认型号后再写入");
         subtitle.setTextColor(Color.rgb(143, 153, 169));
         subtitle.setTextSize(12);
         subtitle.setLetterSpacing(0.03f);
@@ -1019,12 +1029,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
 
         TextView notice = new TextView(this);
         notice.setText(
-                "本工具用于个人设备调试与固件维护。"
-                        + "固件写入可能导致仪表失效、车辆不可用或失去保修。\n\n"
-                        + "写入前请确认车辆型号、仪表方案和固件版本完全匹配。"
-                        + "标注为“第三方用户上传固件”的文件由使用者自行确认来源、"
-                        + "完整性和适用性。因选错型号或写入不匹配固件造成的后果，"
-                        + "由使用者自行承担。"
+                "本工具用于个人设备调试与维护。写入前请确认车型、仪表和固件匹配。"
+                        + "误刷可能导致仪表或车辆不可用、失去保修，后果由使用者承担。"
+                        + "第三方固件请自行核验来源与完整性。"
         );
         notice.setTextColor(Color.rgb(207, 214, 225));
         notice.setTextSize(14);
@@ -1045,7 +1052,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         ));
 
         TextView warningLabel = new TextView(this);
-        warningLabel.setText("关于倒卖与付费");
+        warningLabel.setText("免费与付费");
         warningLabel.setTextColor(Color.rgb(247, 111, 124));
         warningLabel.setTextSize(11);
         warningLabel.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1053,10 +1060,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         resellerWarning.addView(warningLabel);
 
         TextView warningText = new TextView(this);
-        warningText.setText(
-                "倒卖狗死妈，倒卖狗的一切盈利行为与开发者无关，"
-                        + "如果你是付费拿到了，你被圈了。"
-        );
+        warningText.setText("本工具免费。倒卖和任何收费与开发者无关，请勿付费获取。");
         warningText.setTextColor(Color.rgb(244, 213, 218));
         warningText.setTextSize(14);
         warningText.setLineSpacing(dp(5), 1f);
@@ -1359,6 +1363,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 FIRMWARE_MZMIX_V1,
                 FIRMWARE_MZMIX_V2,
                 FIRMWARE_MZ3_30,
+                FIRMWARE_FZ330,
                 FIRMWARE_MMAX2_110P,
                 FIRMWARE_MZMIX25,
                 FIRMWARE_F2Z_110,
@@ -1465,6 +1470,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private void updateFirmwareSelector() {
+        if (lightingSection != null) {
+            lightingSection.setVisibility(FIRMWARE_MZMIX_V1.equals(selectedFirmware)
+                    ? View.VISIBLE : View.GONE);
+        }
         boolean voltageVariant = isMzMixProfile();
         boolean hasDis = hasDisFirmwareForSelection();
         boolean v2 = FIRMWARE_MZMIX_V2.equals(selectedFirmware);
@@ -1554,10 +1563,28 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (reportView != null) {
             reportView.append("\n\nFIRMWARE PROFILE: " + selectedFirmware);
         }
+        boolean pBreathReady = client.isAuthenticated()
+                && FIRMWARE_MZMIX_V1.equals(selectedFirmware)
+                && !otaInProgress && !lightCommandInProgress;
+        if (pBreathColorButton != null) {
+            pBreathColorButton.setEnabled(pBreathReady);
+        }
+        if (runningLightButton != null) {
+            runningLightButton.setEnabled(pBreathReady);
+        }
+        if (powerDiagnosticButton != null) {
+            powerDiagnosticButton.setEnabled(pBreathReady);
+        }
+        if (pBreathFirmwareButton != null) {
+            pBreathFirmwareButton.setEnabled(pBreathReady && hasPBreathFirmwareAsset());
+        }
         status("已选择 " + selectedFirmware + " 固件");
     }
 
     private String operationProfileLabel() {
+        if (isFz330Profile()) {
+            return "FZ330 DIS 61358";
+        }
         if (isMmax2Profile()) {
             return "Mmax2 110P v6.4.1";
         }
@@ -1577,6 +1604,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String stockAssetForSelection() {
+        if (isFz330Profile()) {
+            return FZ330_DIS_STOCK_ASSET;
+        }
         if (isMz3Profile()) {
             return MZ3_30_ORIGINAL_ASSET;
         }
@@ -1599,6 +1629,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String stockSha256ForSelection() {
+        if (isFz330Profile()) {
+            return FZ330_DIS_STOCK_SHA256;
+        }
         if (isMz3Profile()) {
             return MZ3_30_ORIGINAL_SHA256;
         }
@@ -1621,6 +1654,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String speedAssetForSelection() {
+        if (isFz330Profile()) {
+            return FZ330_DIS_SPEED_ASSET;
+        }
         if (isMz3Profile()) {
             return MZ3_30_SPEED_ASSET;
         }
@@ -1643,6 +1679,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String speedSha256ForSelection() {
+        if (isFz330Profile()) {
+            return FZ330_DIS_SPEED_SHA256;
+        }
         if (isMz3Profile()) {
             return MZ3_30_SPEED_SHA256;
         }
@@ -1665,6 +1704,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private int disEncryptedSizeForSelection() {
+        if (isFz330Profile()) {
+            return FZ330_DIS_ENCRYPTED_SIZE;
+        }
         if (isMz3Profile()) {
             return MZ3_30_ENCRYPTED_SIZE;
         }
@@ -1721,6 +1763,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
 
     private boolean isMz3Profile() {
         return FIRMWARE_MZ3_30.equals(selectedFirmware);
+    }
+
+    private boolean isFz330Profile() {
+        return FIRMWARE_FZ330.equals(selectedFirmware);
     }
 
     private boolean isMmax2Profile() {
@@ -1931,6 +1977,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             targetProfile = FIRMWARE_MZMIX_V2;
         } else if ("4LDA".equals(code) || "4LDB".equals(code)) {
             targetProfile = FIRMWARE_MZ3_30;
+        } else if ("36DC".equals(code)) {
+            targetProfile = FIRMWARE_FZ330;
         } else if ("2PDE".equals(code)) {
             targetProfile = FIRMWARE_MZMIX25;
         } else if ("1RDA".equals(code) || "1RDF".equals(code)) {
@@ -2123,6 +2171,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             }
         }
         switch (value) {
+            case FZ330_DIS_STOCK_SHA256:
+                return "FZ330 DIS 61358 原厂";
+            case FZ330_DIS_SPEED_SHA256:
+                return "FZ330 DIS 61358 解速 v4";
             case "7b1fe3e991e46bd17ae0f5bfd817efcaa00b94a4c895b58752c1e3742321e6f5":
                 return "DIS 原厂 v601";
             case "896707acff852ba2c8902ad6c9b424690130e72b3b2f5094ea0f0b3939b99973":
@@ -2459,162 +2511,260 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         reportView.append("\n[DIS OTA] failed: " + message);
     }
 
-    private void showHandleLightColorPicker() {
-        if (!client.isAuthenticated()) {
-            status("车辆尚未完成 Encryption2 认证。");
+    private void confirmPBreathFirmwareOta() {
+        if (!FIRMWARE_MZMIX_V1.equals(selectedFirmware)) {
+            status("独立灯效固件仅适用于 MZMIX2024 DIS v601。");
             return;
         }
-        if (otaInProgress || lightCommandInProgress) {
-            status("已有固件或灯条操作正在执行。");
+        if (!client.isAuthenticated() || otaInProgress || lightCommandInProgress) {
+            status("请先完成车辆认证并等待当前操作结束。");
             return;
         }
-
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(22), dp(4), dp(22), 0);
-
-        TextView help = new TextView(this);
-        help.setText("拖动色轮选择颜色，亮度可单独调节；左右灯条会收到同一个颜色。");
-        help.setTextColor(Color.rgb(145, 154, 169));
-        help.setTextSize(12);
-        help.setLineSpacing(dp(2), 1f);
-        panel.addView(help);
-
-        TextView preview = new TextView(this);
-        preview.setGravity(Gravity.CENTER);
-        preview.setTextSize(14);
-        preview.setTypeface(Typeface.DEFAULT_BOLD);
-        preview.setMinHeight(dp(54));
-        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(54)
-        );
-        previewParams.topMargin = dp(12);
-        panel.addView(preview, previewParams);
-
-        ColorWheelView wheel = new ColorWheelView(this);
-        wheel.setColor(lastHandleLightColor, false);
-        LinearLayout.LayoutParams wheelParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(230)
-        );
-        wheelParams.topMargin = dp(12);
-        panel.addView(wheel, wheelParams);
-
-        float[] initialHsv = new float[3];
-        Color.colorToHSV(lastHandleLightColor, initialHsv);
-
-        TextView brightnessLabel = new TextView(this);
-        brightnessLabel.setTextColor(Color.rgb(210, 216, 226));
-        brightnessLabel.setTextSize(12);
-        brightnessLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        brightnessLabel.setPadding(0, dp(8), 0, 0);
-        panel.addView(brightnessLabel);
-
-        SeekBar brightness = new SeekBar(this);
-        brightness.setMax(100);
-        brightness.setProgress(Math.round(initialHsv[2] * 100f));
-        panel.addView(brightness, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        TextView presetsLabel = new TextView(this);
-        presetsLabel.setText("常用颜色");
-        presetsLabel.setTextColor(Color.rgb(210, 216, 226));
-        presetsLabel.setTextSize(12);
-        presetsLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        presetsLabel.setPadding(0, dp(8), 0, dp(6));
-        panel.addView(presetsLabel);
-
-        LinearLayout presetRow = new LinearLayout(this);
-        presetRow.setOrientation(LinearLayout.HORIZONTAL);
-        HorizontalScrollView presetScroll = new HorizontalScrollView(this);
-        presetScroll.setHorizontalScrollBarEnabled(false);
-        presetScroll.addView(presetRow, new HorizontalScrollView.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-        panel.addView(presetScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        final int[] selectedColor = {lastHandleLightColor};
-        wheel.setOnColorChangedListener(color -> {
-            selectedColor[0] = color;
-            updateColorPreview(preview, color);
-        });
-        brightness.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                brightnessLabel.setText("亮度 " + progress + "%");
-                wheel.setBrightness(progress / 100f, true);
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
-
-        int[] presetColors = new int[]{
-                0xFFFF40A0,
-                0xFFFF1744,
-                0xFFFF6D00,
-                0xFFFFD600,
-                0xFF00E676,
-                0xFF00E5FF,
-                0xFF2979FF,
-                0xFFD500F9,
-                0xFFFFFFFF
-        };
-        for (int presetColor : presetColors) {
-            TextView swatch = new TextView(this);
-            swatch.setContentDescription(
-                    String.format(Locale.US, "选择颜色 #%06X", presetColor & 0xFFFFFF)
-            );
-            GradientDrawable circle = new GradientDrawable();
-            circle.setShape(GradientDrawable.OVAL);
-            circle.setColor(presetColor);
-            circle.setStroke(dp(1), Color.rgb(78, 84, 98));
-            swatch.setBackground(circle);
-            swatch.setOnClickListener(view -> {
-                wheel.setColor(presetColor, true);
-                float[] hsv = new float[3];
-                Color.colorToHSV(presetColor, hsv);
-                brightness.setProgress(Math.round(hsv[2] * 100f));
-            });
-            LinearLayout.LayoutParams swatchParams = new LinearLayout.LayoutParams(
-                    dp(40),
-                    dp(40)
-            );
-            swatchParams.setMarginEnd(dp(10));
-            presetRow.addView(swatch, swatchParams);
-        }
-
-        brightnessLabel.setText("亮度 " + brightness.getProgress() + "%");
-        updateColorPreview(preview, selectedColor[0]);
-
-        ScrollView dialogScroll = new ScrollView(this);
-        dialogScroll.setFillViewport(true);
-        dialogScroll.addView(panel, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
         new AlertDialog.Builder(this)
-                .setTitle("RGB 灯条调色盘")
-                .setView(dialogScroll)
-                .setPositiveButton(
-                        "发送到两侧灯条",
-                        (dialog, which) -> sendHandleLightColor(selectedColor[0])
+                .setTitle("写入灯效固件 v6")
+                .setMessage(
+                        "MZMIX2024 / ACM32F403 / DIS v601\n\n"
+                                + "P 档、行车灯调色与功率爆闪；设置和峰值仅本次开机有效。\n"
+                                + "请确认本车仪表型号一致。"
                 )
+                .setPositiveButton("写入 DIS", (dialog, which) -> loadAndStartDisOta(
+                        PBreathFirmware.ASSET,
+                        PBreathFirmware.SHA256,
+                        "DIS P 档 / 行车灯独立灯效",
+                        PBreathFirmware.SIZE
+                ))
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private void showLightingPicker(int zone) {
+        if (!FIRMWARE_MZMIX_V1.equals(selectedFirmware)) {
+            status("请先选择 MZMIX2024 固件方案。");
+            return;
+        }
+        if (!client.isAuthenticated() || otaInProgress || lightCommandInProgress) {
+            status("请先完成车辆认证并等待当前操作结束。");
+            return;
+        }
+        lightCommandInProgress = true;
+        updateConnectionUi(true);
+        status("正在读取灯效配置…");
+        client.readLighting().whenComplete((settings, error) -> runOnUiThread(() -> {
+            lightCommandInProgress = false;
+            updateConnectionUi(client.isAuthenticated());
+            if (error != null) {
+                Throwable cause = error;
+                while (cause.getCause() != null) cause = cause.getCause();
+                String detail = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+                status("读取灯效失败：" + detail + "。请确认已写入配套灯效固件。");
+                return;
+            }
+            if (isFinishing() || isDestroyed() || !client.isAuthenticated()) return;
+            lastLighting[LightingProtocol.PARKING] = settings.parking;
+            lastLighting[LightingProtocol.RUNNING] = settings.running;
+            status("灯效配置已读取。");
+            LightingEditorDialog.Actions actions = new LightingEditorDialog.Actions() {
+                @Override public void openPowerPeak() { showPowerPeak(); }
+                @Override
+                public java.util.concurrent.CompletableFuture<LightingProtocol.Settings> applyBase(
+                        LightingProtocol.State setting) {
+                    lightCommandInProgress = true;
+                    updateConnectionUi(true);
+                    java.util.concurrent.CompletableFuture<LightingProtocol.Settings> request = client.setLighting(setting);
+                    request.whenComplete((reply, failure) -> runOnUiThread(() -> {
+                        lightCommandInProgress = false;
+                        if (failure == null) {
+                            lastLighting[LightingProtocol.PARKING] = reply.parking;
+                            lastLighting[LightingProtocol.RUNNING] = reply.running;
+                            status(LightingProtocol.zoneName(zone) + "普通灯效已收到固件回执。");
+                        }
+                        updateConnectionUi(client.isAuthenticated());
+                    }));
+                    return request;
+                }
+
+            };
+            new LightingEditorDialog(this, zone, settings.state(zone), actions).show();
+        }));
+    }
+
+    private void showPowerDiagnostic() {
+        if (!FIRMWARE_MZMIX_V1.equals(selectedFirmware)) {
+            status("请先选择 MZMIX2024 固件方案。");
+            return;
+        }
+        if (!client.isAuthenticated() || otaInProgress || lightCommandInProgress || client.isOtaInProgress()) {
+            status("请先完成车辆认证并等待当前操作结束。");
+            return;
+        }
+        if (powerDiagnosticDialog != null || powerPeakDialog != null) return;
+        PowerDiagnosticDialog dialog = new PowerDiagnosticDialog(this, () -> {
+            lightCommandInProgress = true;
+            updateConnectionUi(client.isAuthenticated());
+            java.util.concurrent.CompletableFuture<PowerDiagnosticProtocol.Sample> request = client.readPowerDiagnostic();
+            request.whenComplete((reply, failure) -> runOnUiThread(() -> {
+                lightCommandInProgress = false;
+                if (!isFinishing() && !isDestroyed()) updateConnectionUi(client.isAuthenticated());
+            }));
+            return request;
+        });
+        powerDiagnosticDialog = dialog;
+        dialog.setOnDismissListener(closed -> {
+            if (powerDiagnosticDialog == dialog) powerDiagnosticDialog = null;
+        });
+        dialog.show();
+    }
+
+    private void closePowerDiagnostic() {
+        PowerDiagnosticDialog dialog = powerDiagnosticDialog;
+        powerDiagnosticDialog = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void showPowerPeak() {
+        if (!FIRMWARE_MZMIX_V1.equals(selectedFirmware) || !client.isAuthenticated()
+                || otaInProgress || lightCommandInProgress || client.isOtaInProgress()) {
+            status("请先完成车辆认证并等待当前操作结束。");
+            return;
+        }
+        if (powerPeakDialog != null || powerDiagnosticDialog != null) return;
+        final long openEpoch = ++powerPeakOpenEpoch;
+        lightCommandInProgress = true;
+        updateConnectionUi(true);
+        status("正在读取功率峰值与爆闪规则…");
+        client.readPowerPeak().whenComplete((initial, error) -> runOnUiThread(() -> {
+            lightCommandInProgress = false;
+            if (isFinishing() || isDestroyed() || openEpoch != powerPeakOpenEpoch) return;
+            updateConnectionUi(client.isAuthenticated());
+            if (error != null) {
+                status("未读取到 F5 功率峰值回执，请确认已写入配套 v6 固件。");
+                return;
+            }
+            if (!client.isAuthenticated()) return;
+            PowerPeakDialog dialog = new PowerPeakDialog(this, initial, new PowerPeakDialog.Actions() {
+                public java.util.concurrent.CompletableFuture<PowerPeakProtocol.Snapshot> read() {
+                    return trackPowerPeak(client.readPowerPeak());
+                }
+                public java.util.concurrent.CompletableFuture<PowerPeakProtocol.Snapshot> apply(PowerPeakProtocol.Settings value) {
+                    return trackPowerPeak(client.setPowerPeak(value));
+                }
+                public java.util.concurrent.CompletableFuture<PowerPeakProtocol.Snapshot> clearPeak() {
+                    return trackPowerPeak(client.clearPowerPeak());
+                }
+            });
+            powerPeakDialog = dialog;
+            dialog.setOnDismissListener(closed -> { if (powerPeakDialog == dialog) powerPeakDialog = null; });
+            dialog.show();
+        }));
+    }
+
+    private java.util.concurrent.CompletableFuture<PowerPeakProtocol.Snapshot> trackPowerPeak(
+            java.util.concurrent.CompletableFuture<PowerPeakProtocol.Snapshot> request) {
+        lightCommandInProgress = true;
+        updateConnectionUi(client.isAuthenticated());
+        request.whenComplete((reply, failure) -> runOnUiThread(() -> {
+            lightCommandInProgress = false;
+            if (!isFinishing() && !isDestroyed()) updateConnectionUi(client.isAuthenticated());
+        }));
+        return request;
+    }
+
+    private void closePowerPeak() {
+        powerPeakOpenEpoch++;
+        PowerPeakDialog dialog = powerPeakDialog;
+        powerPeakDialog = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void runLightingCommand(int zone, LightingProtocol.State setting, boolean reset) {
+        if (!FIRMWARE_MZMIX_V1.equals(selectedFirmware)) {
+            status("请先选择 MZMIX2024 固件方案。");
+            return;
+        }
+        if (!client.isAuthenticated() || otaInProgress || lightCommandInProgress) {
+            status("请先完成车辆认证并等待当前操作结束。");
+            return;
+        }
+        lightCommandInProgress = true;
+        updateConnectionUi(true);
+        String name = LightingProtocol.zoneName(zone);
+        String action = reset ? "恢复默认" : setting == null ? "读取当前设置" : "设置模式与颜色";
+        status(name + "：正在" + action + "…");
+        reportView.append("\n\n[DIS Lighting] " + name + " " + action);
+        java.util.concurrent.CompletableFuture<LightingProtocol.Settings> request = reset
+                ? client.resetLighting(zone) : setting == null
+                ? client.readLighting() : client.setLighting(setting);
+        request.whenComplete((settings, error) -> runOnUiThread(() -> {
+            lightCommandInProgress = false;
+            updateConnectionUi(client.isAuthenticated());
+            if (error == null) {
+                lastLighting[LightingProtocol.PARKING] = settings.parking;
+                lastLighting[LightingProtocol.RUNNING] = settings.running;
+                LightingProtocol.State state = settings.state(zone);
+                String summary = LightingProtocol.modeName(state.mode) + " "
+                        + String.format(Locale.US, "#%06X", state.rgb() & 0xFFFFFF);
+                status(name + " " + summary + "：固件已回执。");
+                reportView.append("\n[DIS Lighting] " + name + "固件已回执 " + summary
+                        + "；设置断电或复位后恢复默认。");
+            } else {
+                Throwable cause = error;
+                while (cause.getCause() != null) {
+                    cause = cause.getCause();
+                }
+                String message = cause.getMessage() == null
+                        ? cause.getClass().getSimpleName() : cause.getMessage();
+                if (cause instanceof java.util.concurrent.TimeoutException) {
+                    message = "未收到兼容固件回执；请确认已写入本页配套灯效 / 功率峰值 v6 固件。";
+                }
+                status(name + "操作失败：" + message);
+                reportView.append("\n[DIS Lighting] 失败：" + message);
+            }
+        }));
+    }
+
+    private void showHandleLightColorPicker() {
+        if (!client.isAuthenticated() || otaInProgress || lightCommandInProgress) {
+            status("请先认证车辆并等待当前操作完成。");
+            return;
+        }
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(18), dp(20), dp(16));
+        panel.setBackground(LightingColorPanel.background(0xFF0D131E, 0xFF344057, dp(24)));
+        TextView title = new TextView(this);
+        title.setText("两侧 RGB · 颜色工作室");
+        title.setTextColor(0xFFF2F6FF);
+        title.setTextSize(20);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setPadding(0, 0, 0, dp(16));
+        panel.addView(title);
+        LightingColorPanel colors = new LightingColorPanel(this, lastHandleLightColor);
+        panel.addView(colors);
+        Button send = createActionButton("发送到两侧灯条", true);
+        Button close = createActionButton("取消", false);
+        addAction(panel, send, 4);
+        addAction(panel, close, 0);
+        close.setOnClickListener(v -> dialog.dismiss());
+        send.setOnClickListener(v -> {
+            try {
+                int selected = colors.selectedColor();
+                dialog.dismiss();
+                sendHandleLightColor(selected);
+            } catch (IllegalArgumentException ignored) { }
+        });
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        dialog.setContentView(scroll);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(24), dp(480)),
+                    WindowManager.LayoutParams.WRAP_CONTENT);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
     }
 
     private void updateColorPreview(TextView preview, int color) {
@@ -2907,6 +3057,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     @Override
     public void onDisconnected(String reason) {
         runOnUiThread(() -> {
+            if (powerDiagnosticDialog != null) powerDiagnosticDialog.connectionStopped(reason);
+            if (powerPeakDialog != null) powerPeakDialog.connectionStopped(reason);
             otaInProgress = false;
             updateConnectionUi(false);
             status(reason);
@@ -2951,6 +3103,17 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         scanButton.setEnabled(canScan);
         unfilteredScanButton.setEnabled(canScan);
         disconnectButton.setEnabled(connected);
+        boolean pBreathReady = connected
+                && client.isAuthenticated()
+                && FIRMWARE_MZMIX_V1.equals(selectedFirmware)
+                && !otaInProgress
+                && !lightCommandInProgress;
+        pBreathColorButton.setEnabled(pBreathReady);
+        runningLightButton.setEnabled(pBreathReady);
+        powerDiagnosticButton.setEnabled(pBreathReady);
+        pBreathFirmwareButton.setEnabled(
+                pBreathReady && hasPBreathFirmwareAsset()
+        );
         firmwareSelector.setEnabled(!otaInProgress && !lightCommandInProgress);
         firmwareDropdown.setEnabled(!otaInProgress && !lightCommandInProgress);
         disStockButton.setEnabled(
@@ -3010,6 +3173,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (!connected) {
             pairingInProgress = false;
             pairButton.setEnabled(false);
+            pBreathColorButton.setEnabled(false);
+            runningLightButton.setEnabled(false);
+            pBreathFirmwareButton.setEnabled(false);
             disStockButton.setEnabled(false);
             disSpeedButton.setEnabled(false);
             disF2zRescueButton.setEnabled(false);
@@ -3028,6 +3194,17 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private void status(String message) {
         if (operationStateView != null) {
             operationStateView.setText(message);
+        }
+    }
+
+    private boolean hasPBreathFirmwareAsset() {
+        if (PBreathFirmware.SHA256.length() != 64) {
+            return false;
+        }
+        try (InputStream ignored = getAssets().open(PBreathFirmware.ASSET)) {
+            return true;
+        } catch (IOException ignored) {
+            return false;
         }
     }
 
@@ -3196,7 +3373,16 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     @Override
+    protected void onPause() {
+        closePowerDiagnostic();
+        closePowerPeak();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        closePowerDiagnostic();
+        closePowerPeak();
         handler.removeCallbacksAndMessages(null);
         if (scanning && adapter != null) {
             try {

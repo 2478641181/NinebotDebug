@@ -10,7 +10,6 @@ import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.os.Build;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -98,9 +97,9 @@ final class VehicleBleClient {
     private final Context context;
     private final Listener listener;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private final ByteArrayOutputStream receiveBuffer = new ByteArrayOutputStream();
+    private final EncryptedNotificationBuffer receiveBuffer = new EncryptedNotificationBuffer();
 
-    private BluetoothGatt gatt;
+    private volatile BluetoothGatt gatt;
     private BluetoothGattCharacteristic tx;
     private BluetoothGattCharacteristic rx;
     private NinebotEncryption2 encryption;
@@ -122,8 +121,8 @@ final class VehicleBleClient {
         this.listener = listener;
     }
 
-    void connect(BluetoothDevice device, String advertisedName) {
-        closeGatt();
+    synchronized void connect(BluetoothDevice device, String advertisedName) {
+        disconnect("正在重新建立车辆连接", new IllegalStateException("Bluetooth connection replaced"), false);
         receiveBuffer.reset();
         counter = 2;
         highestReceived = -1;
@@ -209,6 +208,329 @@ final class VehicleBleClient {
                 otaInProgress = false;
             }
         }, "mzmix-dis-handle-rgb");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    CompletableFuture<LightingProtocol.Settings> readLighting() {
+        return exchangeLighting(null);
+    }
+
+    CompletableFuture<LightingProtocol.Settings> setLighting(LightingProtocol.State setting) {
+        if (setting == null) {
+            CompletableFuture<LightingProtocol.Settings> result = new CompletableFuture<>();
+            result.completeExceptionally(new IllegalArgumentException("灯效设置不能为空"));
+            return result;
+        }
+        return exchangeLighting(setting);
+    }
+
+    CompletableFuture<LightingProtocol.Settings> resetLighting(int zone) {
+        return setLighting(LightingProtocol.defaultState(zone));
+    }
+
+    CompletableFuture<ThrottleLightingProtocol.Settings> readThrottleFlash() {
+        return exchangeThrottleFlash(null);
+    }
+
+    CompletableFuture<ThrottleLightingProtocol.Settings> setThrottleFlash(
+            ThrottleLightingProtocol.Settings setting) {
+        if (setting == null) {
+            CompletableFuture<ThrottleLightingProtocol.Settings> result = new CompletableFuture<>();
+            result.completeExceptionally(new IllegalArgumentException("油门爆闪设置不能为空"));
+            return result;
+        }
+        return exchangeThrottleFlash(setting);
+    }
+
+    CompletableFuture<ThrottleLightingProtocol.Inputs> readThrottleInputs() {
+        CompletableFuture<ThrottleLightingProtocol.Inputs> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(!authenticated
+                    ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"));
+            return result;
+        }
+        otaInProgress = true;
+        Pending request;
+        try {
+            request = newPending(ThrottleLightingProtocol::isInputsReply, 5000, false);
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                sendEncryptedRequest(ThrottleLightingProtocol.readInputsRequest(), request);
+                ThrottleLightingProtocol.Inputs inputs = ThrottleLightingProtocol.readInputs(request.future.get());
+                otaInProgress = false;
+                result.complete(inputs);
+            } catch (Throwable error) {
+                completeExceptionally(request, error);
+                otaInProgress = false;
+                result.completeExceptionally(error);
+            }
+        }, "dis-throttle-inputs");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    CompletableFuture<PowerDiagnosticProtocol.Sample> readPowerDiagnostic() {
+        CompletableFuture<PowerDiagnosticProtocol.Sample> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(!authenticated
+                    ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"));
+            return result;
+        }
+        otaInProgress = true;
+        Pending request;
+        try {
+            request = newPending(PowerDiagnosticProtocol::isReply, 2000, false);
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                sendEncryptedRequest(PowerDiagnosticProtocol.readRequest(), request);
+                PowerDiagnosticProtocol.Sample sample = PowerDiagnosticProtocol.parseReply(request.future.get());
+                releaseRequestBusy(request);
+                result.complete(sample);
+            } catch (Throwable error) {
+                completeExceptionally(request, error);
+                releaseRequestBusy(request);
+                result.completeExceptionally(error);
+            }
+        }, "dis-power-diagnostic");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    CompletableFuture<ThrottleLightingProtocol.Settings> resetThrottleFlash() {
+        return exchangeThrottleFlash(ThrottleLightingProtocol.defaults());
+    }
+
+    CompletableFuture<PowerPeakProtocol.Snapshot> readPowerPeak() {
+        return exchangePowerPeak(null, false);
+    }
+
+    CompletableFuture<PowerPeakProtocol.Snapshot> setPowerPeak(PowerPeakProtocol.Settings value) {
+        if (value == null) {
+            CompletableFuture<PowerPeakProtocol.Snapshot> failure = new CompletableFuture<>();
+            failure.completeExceptionally(new IllegalArgumentException("功率爆闪设置不能为空"));
+            return failure;
+        }
+        return exchangePowerPeak(value, false);
+    }
+
+    CompletableFuture<PowerPeakProtocol.Snapshot> clearPowerPeak() {
+        return exchangePowerPeak(null, true);
+    }
+
+    private CompletableFuture<PowerPeakProtocol.Snapshot> exchangePowerPeak(
+            PowerPeakProtocol.Settings settings, boolean clearPeak) {
+        CompletableFuture<PowerPeakProtocol.Snapshot> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(!authenticated
+                    ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"));
+            return result;
+        }
+        otaInProgress = true;
+        Pending request;
+        try {
+            request = newPending(PowerPeakProtocol::isReply, 2000, false);
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                sendEncryptedRequest(clearPeak ? PowerPeakProtocol.clearPeakRequest()
+                        : settings == null ? PowerPeakProtocol.readRequest() : PowerPeakProtocol.setRequest(settings), request);
+                PowerPeakProtocol.Snapshot reply = PowerPeakProtocol.parseReply(request.future.get());
+                if (settings != null && !settings.sameSetting(reply.settings)) {
+                    throw new IllegalStateException("功率爆闪设置回执与请求不一致");
+                }
+                if (clearPeak && (reply.flags != 0 || reply.raw != 0 || reply.peak != 0 || reply.tick != 0)) {
+                    throw new IllegalStateException("峰值清除回执未确认清空学习状态");
+                }
+                releaseRequestBusy(request);
+                result.complete(reply);
+            } catch (Throwable error) {
+                completeExceptionally(request, error);
+                releaseRequestBusy(request);
+                result.completeExceptionally(error);
+            }
+        }, "dis-power-peak");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    private CompletableFuture<ThrottleLightingProtocol.Settings> exchangeThrottleFlash(
+            ThrottleLightingProtocol.Settings changed) {
+        CompletableFuture<ThrottleLightingProtocol.Settings> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(!authenticated
+                    ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"));
+            return result;
+        }
+        otaInProgress = true;
+        Pending readRequest;
+        try {
+            readRequest = newPending(ThrottleLightingProtocol::isSettingsReply, 5000, false);
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+        Thread thread = new Thread(() -> {
+            Pending request = readRequest;
+            try {
+                sendEncryptedRequest(ThrottleLightingProtocol.readSettingsRequest(), request);
+                ThrottleLightingProtocol.Settings settings =
+                        ThrottleLightingProtocol.readSettings(request.future.get());
+                if (changed != null) {
+                    request = newPending(ThrottleLightingProtocol::isSettingsReply, 5000, false);
+                    sendEncryptedRequest(ThrottleLightingProtocol.setRequest(changed), request);
+                    settings = ThrottleLightingProtocol.readSettings(request.future.get());
+                    if (!changed.sameSetting(settings)) {
+                        throw new IllegalStateException("油门爆闪回执与请求不一致");
+                    }
+                }
+                otaInProgress = false;
+                result.complete(settings);
+            } catch (Throwable error) {
+                completeExceptionally(request, error);
+                otaInProgress = false;
+                result.completeExceptionally(error);
+            }
+        }, "dis-throttle-flash");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    private CompletableFuture<LightingProtocol.Settings> exchangeLighting(
+            LightingProtocol.State changed) {
+        CompletableFuture<LightingProtocol.Settings> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(!authenticated
+                    ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"));
+            return result;
+        }
+        otaInProgress = true;
+        Pending readRequest;
+        try {
+            readRequest = newPending(LightingProtocol::isReply, 5000, false);
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+        Thread thread = new Thread(() -> {
+            Pending request = readRequest;
+            try {
+                sendEncryptedRequest(LightingProtocol.readRequest(), request);
+                LightingProtocol.Settings settings = LightingProtocol.readSettings(request.future.get());
+                if (changed != null) {
+                    // The firmware writes both zones atomically; preserve the other zone's live setting.
+                    LightingProtocol.Settings expected = settings.with(changed);
+                    request = newPending(LightingProtocol::isReply, 5000, false);
+                    sendEncryptedRequest(LightingProtocol.setRequest(expected), request);
+                    settings = LightingProtocol.readSettings(request.future.get());
+                    if (!expected.sameSetting(settings)) {
+                        throw new IllegalStateException("固件回执的模式或颜色与请求不一致");
+                    }
+                }
+                otaInProgress = false;
+                result.complete(settings);
+            } catch (Throwable error) {
+                completeExceptionally(request, error);
+                otaInProgress = false;
+                result.completeExceptionally(error);
+            }
+        }, "dis-independent-lighting");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    CompletableFuture<int[]> readPBreathColor() {
+        return exchangePBreath(PBreathProtocol.readRequest(), null)
+                .thenApply(PBreathProtocol::readColor);
+    }
+
+    CompletableFuture<int[]> setPBreathColor(int red, int green, int blue) {
+        byte[] request = PBreathProtocol.setRequest(red, green, blue);
+        return exchangePBreath(request, new int[]{red, green, blue})
+                .thenApply(PBreathProtocol::readColor);
+    }
+
+    CompletableFuture<int[]> resetPBreathColor() {
+        return exchangePBreath(PBreathProtocol.resetRequest(), new int[]{
+                PBreathProtocol.DEFAULT_RED,
+                PBreathProtocol.DEFAULT_GREEN,
+                PBreathProtocol.DEFAULT_BLUE
+        }).thenApply(PBreathProtocol::readColor);
+    }
+
+    private CompletableFuture<byte[]> exchangePBreath(byte[] plain, int[] expectedColor) {
+        if (!authenticated) {
+            return failedPair("车辆尚未完成 Encryption2 认证");
+        }
+        if (otaInProgress) {
+            return failedPair("已有固件或诊断操作正在执行");
+        }
+        if (pending != null) {
+            return failedPair("上一条 BLE 请求尚未完成");
+        }
+
+        otaInProgress = true;
+        CompletableFuture<byte[]> result = new CompletableFuture<>();
+        Pending request;
+        try {
+            request = newPending(
+                    frame -> frame.length >= 7
+                            && (frame[3] & 0xFF) == PBreathProtocol.BOARD_ID
+                            && (frame[4] & 0xFF) == PBreathProtocol.BT_ID
+                            && (frame[5] & 0xFF) == PBreathProtocol.ACK_COMMAND
+                            && (frame[6] & 0xFF) == PBreathProtocol.INDEX,
+                    5000,
+                    false
+            );
+        } catch (Throwable error) {
+            otaInProgress = false;
+            return failedPair("无法建立 P 档呼吸灯 BLE 请求：" + safeMessage(error));
+        }
+
+        Thread thread = new Thread(() -> {
+            try {
+                sendEncryptedRequest(plain, request);
+                byte[] response = request.future.get();
+                PBreathProtocol.readColor(response);
+                if (expectedColor != null
+                        && !PBreathProtocol.replyMatches(
+                        response,
+                        expectedColor[0],
+                        expectedColor[1],
+                        expectedColor[2]
+                )) {
+                    throw new IllegalStateException("固件回执颜色与请求不一致");
+                }
+                result.complete(response);
+            } catch (Throwable error) {
+                completeExceptionally(request, error);
+                result.completeExceptionally(error);
+            } finally {
+                otaInProgress = false;
+            }
+        }, "dis-p-breath-color");
         thread.setDaemon(true);
         thread.start();
         return result;
@@ -656,19 +978,35 @@ final class VehicleBleClient {
         return "****" + serial.substring(serial.length() - 4);
     }
 
-    void disconnect() {
+    synchronized void disconnect() {
+        disconnect("已断开车辆连接");
+    }
+
+    private synchronized void disconnect(String reason) {
+        disconnect(reason, new IllegalStateException("Bluetooth disconnected"));
+    }
+
+    private synchronized void disconnect(String reason, Throwable error) {
+        disconnect(reason, error, true);
+    }
+
+    private synchronized void disconnect(String reason, Throwable error, boolean notifyListener) {
         authenticated = false;
+        otaInProgress = false;
+        writeInProgress = false;
+        closeGatt();
+        receiveBuffer.reset();
         Pending request = pending;
         pending = null;
         if (request != null) {
-            request.future.completeExceptionally(new IllegalStateException("Bluetooth disconnected"));
+            if (request.timeout != null) request.timeout.cancel(false);
+            request.future.completeExceptionally(error);
         }
-        closeGatt();
-        listener.onDisconnected("已断开车辆连接");
+        if (notifyListener) listener.onDisconnected(reason);
     }
 
-    void close() {
-        closeGatt();
+    synchronized void close() {
+        disconnect();
         scheduler.shutdownNow();
     }
 
@@ -851,19 +1189,22 @@ final class VehicleBleClient {
         });
     }
 
-    private Pending newPending(FramePredicate predicate, long timeoutMs, boolean initial) {
+    private synchronized Pending newPending(FramePredicate predicate, long timeoutMs, boolean initial) {
+        if (gatt == null || scheduler.isShutdown()) {
+            throw new IllegalStateException("Bluetooth disconnected");
+        }
         if (pending != null) {
             throw new IllegalStateException("上一条 BLE 请求尚未完成");
         }
-        Pending request = new Pending(predicate, initial);
+        Pending request = new Pending(predicate, initial, gatt);
         pending = request;
         request.timeout = scheduler.schedule(() -> {
-            if (pending == request) {
-                pending = null;
-                request.future.completeExceptionally(
-                        new TimeoutException("车辆响应超时；连接已停止以确保状态确定")
-                );
-                fail("车辆响应超时，已断开连接");
+            synchronized (VehicleBleClient.this) {
+                if (pending == request) {
+                    listener.onLog("车辆响应超时，已断开连接");
+                    disconnect("车辆响应超时，已断开连接",
+                            new TimeoutException("车辆响应超时；连接已停止以确保状态确定"));
+                }
             }
         }, timeoutMs, TimeUnit.MILLISECONDS);
         return request;
@@ -884,9 +1225,16 @@ final class VehicleBleClient {
     }
 
     private void sendEncryptedRequest(byte[] plain, Pending request) throws Exception {
-        int requestCounter = nextCounter();
-        request.requestCounter = requestCounter;
-        writeWire(encryption.encryptFrame(requestCounter, plain));
+        byte[] wire;
+        synchronized (this) {
+            if (pending != request || request.future.isDone() || gatt != request.connection) {
+                throw new IllegalStateException("Bluetooth request belongs to a stopped connection");
+            }
+            int requestCounter = nextCounter();
+            request.requestCounter = requestCounter;
+            wire = encryption.encryptFrame(requestCounter, plain);
+        }
+        writeWire(wire, 1500, request.connection);
     }
 
     private int nextCounter() {
@@ -902,11 +1250,20 @@ final class VehicleBleClient {
     }
 
     private void writeWire(byte[] wire, long callbackWaitMs) {
-        if (tx == null || gatt == null) {
-            throw new IllegalStateException("Bluetooth write channel is unavailable");
+        BluetoothGatt expectedGatt = gatt;
+        writeWire(wire, callbackWaitMs, expectedGatt);
+    }
+
+    private void writeWire(byte[] wire, long callbackWaitMs, BluetoothGatt expectedGatt) {
+        final BluetoothGattCharacteristic channel;
+        synchronized (this) {
+            if (tx == null || expectedGatt == null || expectedGatt != gatt) {
+                throw new IllegalStateException("Bluetooth write channel is unavailable");
+            }
+            channel = tx;
         }
         int writeType =
-                (tx.getProperties()
+                (channel.getProperties()
                         & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
                         ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                         : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
@@ -916,7 +1273,7 @@ final class VehicleBleClient {
                 ? 0
                 : callbackWaitMs;
         long deadline = System.currentTimeMillis() + effectiveWaitMs;
-        while (writeInProgress && System.currentTimeMillis() < deadline) {
+        while (writeInProgress && expectedGatt == gatt && System.currentTimeMillis() < deadline) {
             try {
                 Thread.sleep(10);
             } catch (InterruptedException exception) {
@@ -924,20 +1281,22 @@ final class VehicleBleClient {
                 break;
             }
         }
-        if (writeInProgress) {
-            // Some Android controllers do not deliver a callback for a
-            // write-without-response. Do not leave the GATT permanently locked.
-            writeInProgress = false;
-            if (noResponse) {
-                assumeNoResponseCallbacksMissing = true;
+        synchronized (this) {
+            if (expectedGatt != gatt || channel != tx) {
+                throw new IllegalStateException("Bluetooth connection changed before write");
             }
-        }
-        tx.setWriteType(writeType);
-        tx.setValue(wire);
-        writeInProgress = true;
-        if (!gatt.writeCharacteristic(tx)) {
-            writeInProgress = false;
-            throw new IllegalStateException("Android rejected the Bluetooth write");
+            if (writeInProgress) {
+                // Some Android controllers omit callbacks for write-without-response.
+                writeInProgress = false;
+                if (noResponse) assumeNoResponseCallbacksMissing = true;
+            }
+            channel.setWriteType(writeType);
+            channel.setValue(wire);
+            writeInProgress = true;
+            if (!expectedGatt.writeCharacteristic(channel)) {
+                writeInProgress = false;
+                throw new IllegalStateException("Android rejected the Bluetooth write");
+            }
         }
     }
 
@@ -972,6 +1331,7 @@ final class VehicleBleClient {
     }
 
     private void startHandshake() {
+        final BluetoothGatt handshakeGatt = gatt;
         try {
             encryption = new NinebotEncryption2(deviceName);
         } catch (Exception exception) {
@@ -980,35 +1340,17 @@ final class VehicleBleClient {
         }
         listener.onStatus("蓝牙通道已连接，正在识别车辆…");
         precomm().whenComplete((identity, error) -> {
-            if (error != null) {
-                fail(error.getMessage());
+            synchronized (VehicleBleClient.this) {
+                if (error != null && handshakeGatt != null && handshakeGatt == gatt) {
+                    fail(error.getMessage());
+                }
             }
         });
     }
 
     private void handleNotification(byte[] value) {
         try {
-            receiveBuffer.write(value);
-            byte[] all = receiveBuffer.toByteArray();
-            int offset = 0;
-            while (all.length - offset >= 3) {
-                if (all[offset] != 0x5A || all[offset + 1] != (byte) 0xA5) {
-                    offset++;
-                    continue;
-                }
-                int payloadLength = all[offset + 2] & 0xFF;
-                int wireLength = payloadLength + 13;
-                if (all.length - offset < wireLength) {
-                    break;
-                }
-                byte[] wire = Arrays.copyOfRange(all, offset, offset + wireLength);
-                offset += wireLength;
-                dispatchFrame(wire);
-            }
-            receiveBuffer.reset();
-            if (offset < all.length) {
-                receiveBuffer.write(all, offset, all.length - offset);
-            }
+            for (byte[] wire : receiveBuffer.append(value)) dispatchFrame(wire);
         } catch (Exception exception) {
             fail("处理车辆通知失败: " + exception.getMessage());
         }
@@ -1046,12 +1388,16 @@ final class VehicleBleClient {
         }
     }
 
-    private void completeExceptionally(Pending request, Throwable throwable) {
+    private synchronized void completeExceptionally(Pending request, Throwable throwable) {
         if (pending == request) {
             pending = null;
         }
         request.timeout.cancel(false);
         request.future.completeExceptionally(throwable);
+    }
+
+    private synchronized void releaseRequestBusy(Pending request) {
+        if (request.connection == gatt) otaInProgress = false;
     }
 
     private CompletableFuture<Void> failedVoid(String message) {
@@ -1066,26 +1412,26 @@ final class VehicleBleClient {
         return future;
     }
 
-    private void fail(String message) {
+    private synchronized void fail(String message) {
         listener.onLog(message);
-        disconnect();
-        listener.onDisconnected(message);
+        disconnect(message);
     }
 
-    private void closeGatt() {
-        if (gatt != null) {
-            try {
-                gatt.disconnect();
-            } catch (Exception ignored) {
-            }
-            try {
-                gatt.close();
-            } catch (Exception ignored) {
-            }
-        }
+    private synchronized void closeGatt() {
+        BluetoothGatt oldGatt = gatt;
         gatt = null;
         tx = null;
         rx = null;
+        if (oldGatt != null) {
+            try {
+                oldGatt.disconnect();
+            } catch (Exception ignored) {
+            }
+            try {
+                oldGatt.close();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
@@ -1095,87 +1441,104 @@ final class VehicleBleClient {
                 BluetoothGattCharacteristic characteristic,
                 int status
         ) {
-            writeInProgress = false;
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                listener.onLog("GATT write status=" + status);
+            synchronized (VehicleBleClient.this) {
+                if (callbackGatt != gatt) return;
+                writeInProgress = false;
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    listener.onLog("GATT write status=" + status);
+                }
             }
         }
 
         @Override
         public void onConnectionStateChange(BluetoothGatt callbackGatt, int status, int newState) {
-            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                listener.onStatus("GATT 已连接，正在协商 MTU…");
-                if (!callbackGatt.requestMtu(517)) {
-                    callbackGatt.discoverServices();
+            synchronized (VehicleBleClient.this) {
+                if (callbackGatt != gatt) return;
+                if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                    listener.onStatus("GATT 已连接，正在协商 MTU…");
+                    if (!callbackGatt.requestMtu(517)) {
+                        callbackGatt.discoverServices();
+                    }
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    disconnect("车辆蓝牙已断开");
+                } else if (status != BluetoothGatt.GATT_SUCCESS) {
+                    fail("GATT 连接失败，status=" + status);
                 }
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                authenticated = false;
-                listener.onDisconnected("车辆蓝牙已断开");
-            } else if (status != BluetoothGatt.GATT_SUCCESS) {
-                fail("GATT 连接失败，status=" + status);
             }
         }
 
         @Override
         public void onMtuChanged(BluetoothGatt callbackGatt, int mtu, int status) {
-            listener.onLog("MTU=" + mtu + " status=" + status);
-            callbackGatt.discoverServices();
+            synchronized (VehicleBleClient.this) {
+                if (callbackGatt != gatt) return;
+                listener.onLog("MTU=" + mtu + " status=" + status);
+                callbackGatt.discoverServices();
+            }
         }
 
         @Override
         public void onServicesDiscovered(BluetoothGatt callbackGatt, int status) {
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                fail("服务发现失败，status=" + status);
-                return;
+            synchronized (VehicleBleClient.this) {
+                if (callbackGatt != gatt) return;
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    fail("服务发现失败，status=" + status);
+                    return;
+                }
+                BluetoothGattService service = callbackGatt.getService(SERVICE_NORDIC);
+                UUID txUuid = TX_NORDIC;
+                UUID rxUuid = RX_NORDIC;
+                if (service == null) {
+                    service = callbackGatt.getService(SERVICE_NINEBOT);
+                    txUuid = TX_NINEBOT;
+                    rxUuid = RX_NINEBOT;
+                }
+                if (service == null) {
+                    logGattInventory(callbackGatt);
+                    fail("该设备没有官方 Ninebot GATT 服务；可能是选错 BLE 设备，未发送握手");
+                    return;
+                } else {
+                    listener.onLog("匹配 Ninebot service=" + service.getUuid());
+                    tx = service.getCharacteristic(txUuid);
+                    rx = service.getCharacteristic(rxUuid);
+                }
+                if (tx == null || rx == null) {
+                    logGattInventory(callbackGatt);
+                    fail("Ninebot GATT 服务存在，但没有预期的写入/通知特征");
+                    return;
+                }
+                listener.onLog(
+                        String.format(
+                                Locale.US,
+                                "tx_properties=0x%02x rx_properties=0x%02x",
+                                tx.getProperties(),
+                                rx.getProperties()
+                        )
+                );
+                enableNotifications();
             }
-            BluetoothGattService service = callbackGatt.getService(SERVICE_NORDIC);
-            UUID txUuid = TX_NORDIC;
-            UUID rxUuid = RX_NORDIC;
-            if (service == null) {
-                service = callbackGatt.getService(SERVICE_NINEBOT);
-                txUuid = TX_NINEBOT;
-                rxUuid = RX_NINEBOT;
-            }
-            if (service == null) {
-                logGattInventory(callbackGatt);
-                fail("该设备没有官方 Ninebot GATT 服务；可能是选错 BLE 设备，未发送握手");
-                return;
-            } else {
-                listener.onLog("匹配 Ninebot service=" + service.getUuid());
-                tx = service.getCharacteristic(txUuid);
-                rx = service.getCharacteristic(rxUuid);
-            }
-            if (tx == null || rx == null) {
-                logGattInventory(callbackGatt);
-                fail("Ninebot GATT 服务存在，但没有预期的写入/通知特征");
-                return;
-            }
-            listener.onLog(
-                    String.format(
-                            Locale.US,
-                            "tx_properties=0x%02x rx_properties=0x%02x",
-                            tx.getProperties(),
-                            rx.getProperties()
-                    )
-            );
-            enableNotifications();
         }
 
         @Override
         public void onDescriptorWrite(BluetoothGatt callbackGatt, BluetoothGattDescriptor descriptor, int status) {
-            writeInProgress = false;
-            if (status == BluetoothGatt.GATT_SUCCESS && CCCD.equals(descriptor.getUuid())) {
-                startHandshake();
-            } else {
-                fail("启用车辆通知失败，status=" + status);
+            synchronized (VehicleBleClient.this) {
+                if (callbackGatt != gatt) return;
+                writeInProgress = false;
+                if (status == BluetoothGatt.GATT_SUCCESS && CCCD.equals(descriptor.getUuid())) {
+                    startHandshake();
+                } else {
+                    fail("启用车辆通知失败，status=" + status);
+                }
             }
         }
 
         @Override
         public void onCharacteristicChanged(BluetoothGatt callbackGatt, BluetoothGattCharacteristic characteristic) {
-            if (RX_NORDIC.equals(characteristic.getUuid())
-                    || RX_NINEBOT.equals(characteristic.getUuid())) {
-                handleNotification(characteristic.getValue());
+            synchronized (VehicleBleClient.this) {
+                if (callbackGatt != gatt) return;
+                if (RX_NORDIC.equals(characteristic.getUuid())
+                        || RX_NINEBOT.equals(characteristic.getUuid())) {
+                    handleNotification(characteristic.getValue());
+                }
             }
         }
     };
@@ -1217,14 +1580,16 @@ final class VehicleBleClient {
     private static final class Pending {
         final FramePredicate predicate;
         final boolean initial;
+        final BluetoothGatt connection;
         final CompletableFuture<byte[]> future = new CompletableFuture<>();
         ScheduledFuture<?> timeout;
         JavaConsumer<byte[]> interim;
         int requestCounter;
 
-        Pending(FramePredicate predicate, boolean initial) {
+        Pending(FramePredicate predicate, boolean initial, BluetoothGatt connection) {
             this.predicate = predicate;
             this.initial = initial;
+            this.connection = connection;
         }
     }
 

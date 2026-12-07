@@ -15,6 +15,8 @@ DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v1_blueEncrypt.bin
 DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v2_index33_blueEncrypt.bin
 MZ3_30_original.bin
 MZ3_30_speed.bin
+FZ330_DIS_61358_stock.bin
+FZ330_DIS_61358_speed_v4.bin
 MMAX2_110P_stock.bin
 MMAX2_110P_speed.bin
 MZMIX25_stock.bin
@@ -102,3 +104,18 @@ also supports Android's system document picker. Recommended-firmware buttons
 still read the exact filenames above from this directory.
 
 The removed boot-animation packages are intentionally not included.
+
+The `FZ330` profile is selected automatically for vehicle code `36DC`.
+Its two DIS assets are unchanged copies of the files supplied by 兵尐:
+
+```text
+FZ330_DIS_61358_stock.bin (404728 bytes)
+  Source: XSBing-FZ3-30仪表控制器DIS_v14.16.6123(61358).bin
+  SHA-256: 87b9c481a582a1d8f7ee98728470778fda569b98ef75d44415e075ffdbc2d86d
+
+FZ330_DIS_61358_speed_v4.bin (404728 bytes)
+  Source: XSBing-FZ3-30DIS_61358_24X03_speed_v4.bin
+  SHA-256: 911364703f9833233b3b25f21ce02428cae53942d85f029fe1f1bcb85bf0f7f0
+```
+
+FZ330 has no built-in TFT, voltage-display or MZMIX2024 lighting image.
