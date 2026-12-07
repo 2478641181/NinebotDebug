@@ -64,6 +64,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final int REQUEST_PERMISSIONS = 2001;
     private static final int REQUEST_PICK_DIS_FIRMWARE = 2002;
     private static final int REQUEST_PICK_TFT_FIRMWARE = 2003;
+    private static final int REQUEST_PICK_MCU_FIRMWARE = 2004;
     private static final String FIRMWARE_MZMIX_V1 = "MZMIX2024";
     private static final String FIRMWARE_MZMIX_V2 = "未测试固件";
     private static final String FIRMWARE_MZ3_30 = "MZ3 30";
@@ -201,6 +202,15 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private Button writeSelectedDisButton;
     private Button selectTftFirmwareButton;
     private Button writeSelectedTftButton;
+    private Button mcuTargetButton;
+    private Button mcuProbeButton;
+    private Button selectMcuFirmwareButton;
+    private Button writeMcuButton;
+    private TextView mcuFirmwareInfo;
+    private byte[] selectedMcuFirmware;
+    private String selectedMcuFirmwareName;
+    private String selectedMcuFirmwareSha256;
+    private int mcuTargetAddress = 0x02;
     private Button disconnectButton;
     private TextView statusDotView;
     private TextView deviceNameView;
@@ -740,6 +750,42 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         writeSelectedTftButton.setEnabled(false);
         writeSelectedTftButton.setOnClickListener(view -> confirmSelectedFirmwareOta(true));
         addTwoColumnActions(customCard, selectTftFirmwareButton, writeSelectedTftButton, 0);
+
+        LinearLayout mcuCard = new LinearLayout(this);
+        mcuCard.setOrientation(LinearLayout.VERTICAL);
+        mcuCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+        mcuCard.setBackground(createCardBackground(
+                Color.rgb(13, 16, 22),
+                Color.rgb(39, 43, 54),
+                22
+        ));
+        addCollapsibleSection(root, "MCU 主控", mcuCard);
+
+        mcuFirmwareInfo = new TextView(this);
+        mcuFirmwareInfo.setText("未选择 MCU 固件\n目标：0x02（可先探测）");
+        mcuFirmwareInfo.setTextColor(Color.rgb(145, 154, 169));
+        mcuFirmwareInfo.setTextSize(12);
+        mcuFirmwareInfo.setLineSpacing(dp(3), 1f);
+        mcuFirmwareInfo.setPadding(dp(6), dp(2), dp(6), dp(10));
+        mcuCard.addView(mcuFirmwareInfo);
+
+        mcuTargetButton = createActionButton("MCU 地址 · 0x02", false);
+        mcuTargetButton.setEnabled(false);
+        mcuTargetButton.setOnClickListener(view -> cycleMcuTarget());
+
+        mcuProbeButton = createActionButton("探测 MCU 地址", false);
+        mcuProbeButton.setEnabled(false);
+        mcuProbeButton.setOnClickListener(view -> probeMcuAddress());
+        addTwoColumnActions(mcuCard, mcuTargetButton, mcuProbeButton, 8);
+
+        selectMcuFirmwareButton = createActionButton("选择 MCU", false);
+        selectMcuFirmwareButton.setEnabled(false);
+        selectMcuFirmwareButton.setOnClickListener(view -> chooseMcuFirmware());
+
+        writeMcuButton = createActionButton("写入 MCU", true);
+        writeMcuButton.setEnabled(false);
+        writeMcuButton.setOnClickListener(view -> confirmMcuOta());
+        addTwoColumnActions(mcuCard, selectMcuFirmwareButton, writeMcuButton, 0);
 
         reportView = new TextView(this);
         reportView.setText("READY");
@@ -2096,6 +2142,234 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         }, "firmware-file-loader").start();
     }
 
+    private void chooseMcuFirmware() {
+        if (otaInProgress || lightCommandInProgress) {
+            status("已有固件操作正在执行。");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_PICK_MCU_FIRMWARE);
+        } catch (Exception error) {
+            status("无法打开文件选择器：" + safeMessage(error));
+        }
+    }
+
+    private void cycleMcuTarget() {
+        if (mcuTargetAddress == 0x02) {
+            mcuTargetAddress = 0x20;
+        } else if (mcuTargetAddress == 0x20) {
+            mcuTargetAddress = 0x21;
+        } else {
+            mcuTargetAddress = 0x02;
+        }
+        mcuTargetButton.setText(String.format(
+                Locale.US, "MCU 地址 · 0x%02X", mcuTargetAddress
+        ));
+        updateMcuFirmwareInfo();
+        status(String.format(
+                Locale.US, "MCU 目标地址切换为 0x%02X。", mcuTargetAddress
+        ));
+    }
+
+    private void probeMcuAddress() {
+        if (!client.isAuthenticated()) {
+            status("车辆尚未完成 Encryption2 认证。");
+            return;
+        }
+        if (otaInProgress || lightCommandInProgress) {
+            status("已有固件或诊断操作正在执行。");
+            return;
+        }
+        otaInProgress = true;
+        updateConnectionUi(true);
+        status("正在探测 MCU 地址（0x02 / 0x20 / 0x21）…");
+        reportView.append("\n\n[MCU PROBE] candidates=0x02,0x20,0x21");
+        client.probeMcu().whenComplete((probe, error) -> runOnUiThread(() -> {
+            otaInProgress = false;
+            updateConnectionUi(client.isAuthenticated());
+            if (error != null) {
+                status("MCU 探测失败：" + safeMessage(error));
+                reportView.append("\n[MCU PROBE] failed: " + safeMessage(error));
+                return;
+            }
+            if (probe == null) {
+                status("未发现 MCU；请确认车辆已上电、边撑收起后重试。");
+                reportView.append("\n[MCU PROBE] no answer");
+                return;
+            }
+            mcuTargetAddress = probe.boardId;
+            mcuTargetButton.setText(String.format(
+                    Locale.US, "MCU 地址 · 0x%02X", mcuTargetAddress
+            ));
+            updateMcuFirmwareInfo();
+            String version = McuIdentity.formatVersion(probe.versionRaw);
+            String pn = McuIdentity.decodePn(probe.pnRaw);
+            status(String.format(Locale.US, "MCU 0x%02X · ", probe.boardId)
+                    + version + " · " + pn);
+            reportView.append(String.format(
+                    Locale.US,
+                    "\n[MCU PROBE] addr=0x%02X\nversion=%s (%s)\npn=%s (%s)",
+                    probe.boardId,
+                    version,
+                    McuIdentity.hex(probe.versionRaw),
+                    pn,
+                    McuIdentity.hex(probe.pnRaw)
+            ));
+        }));
+    }
+
+    private void loadMcuFirmwareFile(Uri uri) {
+        status("正在读取 MCU 固件文件…");
+        new Thread(() -> {
+            try {
+                String displayName = firmwareDisplayName(uri);
+                if (displayName.toLowerCase(Locale.US).endsWith(".nb")) {
+                    throw new SecurityException("这是配置 .nb 文件；请选解压后的 MCU .bin 镜像");
+                }
+                byte[] firmware = readUriBytes(uri);
+                String issue = McuIdentity.firmwareIssue(firmware);
+                if (issue != null) {
+                    throw new SecurityException(issue);
+                }
+                String sha256 = toHex(
+                        MessageDigest.getInstance("SHA-256").digest(firmware)
+                );
+                runOnUiThread(() -> {
+                    selectedMcuFirmware = firmware;
+                    selectedMcuFirmwareName = displayName;
+                    selectedMcuFirmwareSha256 = sha256;
+                    updateMcuFirmwareInfo();
+                    updateConnectionUi(client.isAuthenticated());
+                    status("已选择 MCU 固件 " + displayName);
+                    reportView.append(
+                            "\n\n[MCU FW] name=" + displayName
+                                    + "\nsize=" + firmware.length
+                                    + "\nsha256=" + sha256
+                    );
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> status("MCU 固件读取失败：" + safeMessage(error)));
+            }
+        }, "mcu-firmware-loader").start();
+    }
+
+    private void updateMcuFirmwareInfo() {
+        if (mcuFirmwareInfo == null) {
+            return;
+        }
+        String file = selectedMcuFirmware == null
+                ? "未选择 MCU 固件"
+                : "MCU：" + selectedMcuFirmwareName
+                + "\n" + selectedMcuFirmware.length + " 字节 · sha256 "
+                + (selectedMcuFirmwareSha256 == null
+                ? "-"
+                : selectedMcuFirmwareSha256.substring(0, 16) + "…");
+        mcuFirmwareInfo.setText(String.format(
+                Locale.US,
+                "%s\n目标：0x%02X（探测可自动识别）",
+                file,
+                mcuTargetAddress
+        ));
+    }
+
+    private void confirmMcuOta() {
+        if (!client.isAuthenticated()) {
+            status("车辆尚未完成 Encryption2 认证。");
+            return;
+        }
+        if (otaInProgress || lightCommandInProgress) {
+            status("已有固件或诊断操作正在执行。");
+            return;
+        }
+        if (selectedMcuFirmware == null) {
+            status("请先选择 MCU 固件文件。");
+            return;
+        }
+        String target = String.format(Locale.US, "MCU 板 0x%02X", mcuTargetAddress);
+        String message = "目标：" + target
+                + "\n文件：" + selectedMcuFirmwareName
+                + "\n大小：" + selectedMcuFirmware.length + " 字节"
+                + "\n\n刷写期间必须保持车辆上电，不得锁车或断开蓝牙。"
+                + "\nMCU 刷坏无法用 BLE 恢复，必须拆机重烧。";
+        new AlertDialog.Builder(this)
+                .setTitle("确认写入 MCU 固件")
+                .setMessage(message)
+                .setPositiveButton(
+                        "继续",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                target,
+                                () -> {
+                                    otaInProgress = true;
+                                    updateConnectionUi(true);
+                                    startMcuOta(selectedMcuFirmware, selectedMcuFirmwareName);
+                                }
+                        )
+                )
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void startMcuOta(byte[] firmware, String name) {
+        showOtaProgress(name == null ? "mcu.bin" : name, firmware.length);
+        status("MCU OTA：准备 IAP BEGIN…");
+        reportView.append(String.format(
+                Locale.US,
+                "\n[MCU OTA] size=%d\ntarget=0x%02X\ntrans_mode=1",
+                firmware.length,
+                mcuTargetAddress
+        ));
+        client.startMcuOta(
+                mcuTargetAddress,
+                firmware,
+                new VehicleBleClient.McuOtaListener() {
+                    @Override
+                    public void onStage(String message) {
+                        runOnUiThread(() -> {
+                            status(message);
+                            reportView.append("\n[MCU OTA] " + message);
+                        });
+                    }
+
+                    @Override
+                    public void onProgress(int percent, int packetIndex, int packetCount) {
+                        runOnUiThread(() -> {
+                            updateOtaProgress("MCU OTA", percent, packetIndex, packetCount);
+                            status("MCU OTA " + percent + "%  ("
+                                    + packetIndex + "/" + packetCount + ")");
+                        });
+                    }
+                }
+        ).whenComplete((unused, error) -> runOnUiThread(() -> {
+            if (error == null) {
+                otaInProgress = false;
+                updateConnectionUi(client.isAuthenticated());
+                finishOtaProgress(true, "完成 · IAP CRC 已通过");
+                status("MCU OTA 完成：IAP CRC 已通过。");
+                reportView.append("\n[MCU OTA] completed");
+            } else {
+                finishMcuOtaWithError(error);
+            }
+        }));
+    }
+
+    private void finishMcuOtaWithError(Throwable error) {
+        otaInProgress = false;
+        updateConnectionUi(client.isAuthenticated());
+        Throwable cause = error;
+        while (cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        String message = cause.getMessage() == null
+                ? cause.getClass().getSimpleName()
+                : cause.getMessage();
+        finishOtaProgress(false, "失败 · " + message);
+        status("MCU OTA 失败：" + message);
+        reportView.append("\n[MCU OTA] failed: " + message);
+    }
+
     private void confirmSelectedFirmwareOta(boolean tft) {
         if (!client.isAuthenticated()) {
             status("车辆尚未完成 Encryption2 认证。");
@@ -3170,6 +3444,22 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         && !otaInProgress
                         && !lightCommandInProgress
         );
+        mcuTargetButton.setEnabled(
+                connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
+        );
+        mcuProbeButton.setEnabled(
+                connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
+        );
+        selectMcuFirmwareButton.setEnabled(
+                connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
+        );
+        writeMcuButton.setEnabled(
+                connected
+                        && client.isAuthenticated()
+                        && selectedMcuFirmware != null
+                        && !otaInProgress
+                        && !lightCommandInProgress
+        );
         if (!connected) {
             pairingInProgress = false;
             pairButton.setEnabled(false);
@@ -3186,6 +3476,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             writeSelectedDisButton.setEnabled(false);
             selectTftFirmwareButton.setEnabled(false);
             writeSelectedTftButton.setEnabled(false);
+            mcuTargetButton.setEnabled(false);
+            mcuProbeButton.setEnabled(false);
+            selectMcuFirmwareButton.setEnabled(false);
+            writeMcuButton.setEnabled(false);
             otaInProgress = false;
             lightCommandInProgress = false;
         }
@@ -3341,6 +3635,18 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        if (requestCode == REQUEST_PICK_MCU_FIRMWARE) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+            } catch (Exception ignored) {
+            }
+            loadMcuFirmwareFile(uri);
             return;
         }
         if (requestCode != REQUEST_PICK_DIS_FIRMWARE

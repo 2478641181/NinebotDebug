@@ -1,7 +1,7 @@
 # 九号调试
 
-面向 Ninebot 仪表控制器的 Android BLE 工具，包含 Encryption2 认证、DIS/TFT
-IAP 写入、固件回滚和常用诊断功能。
+面向 Ninebot 仪表/主控的 Android BLE 工具，包含 Encryption2 认证、DIS/TFT/MCU
+IAP 写入、固件回滚和常用诊断功能。应用完全离线，不联网下载固件或版本信息。
 
 > 本仓库包含应用源码和界面实际引用的推荐 DIS/TFT 固件。实验开机图、
 > 全屏动画和未引用的固件包不在仓库内。
@@ -37,6 +37,10 @@ IAP 写入、固件回滚和常用诊断功能。
 - 新增 `FZ330` DIS 61358 原厂与显示解锁固件，识别码 `36DC` 自动选择，仍可手动切换。
 - 新增 MZMIX2024 P 档灯、行车灯及功率爆闪设置，其他型号隐藏灯光区域。
 - 设置和贡献人员使用独立页面；连接操作与固件工具重新整理。
+- 新增「MCU 主控」区：按售后 App 协议选择本地 MCU `.bin` 镜像并刷写。
+- MCU 目标地址 0x02 / 0x20 / 0x21 可手动切换，也可一键探测（读 0x28 版本、0x10 料号）。
+- MCU 刷写走 trans_mode=1：BEGIN(7) → WRITE(8，定长 128B 末包补零) → CRC(9，16 位补和) → RESET(10)。
+- 已移除云端版本检查与 APK/固件下载，删除 `VersionChecker`、`version.json` 与 INTERNET 权限。
 
 车型表位于：
 
@@ -54,8 +58,8 @@ app/src/main/java/com/reawork/tftpatcher/VehicleModelCatalog.java
 ## 当前版本
 
 ```text
-versionCode 71
-versionName 2.8.0
+versionCode 72
+versionName 2.9.0
 ```
 
 2.6.6 起，推荐 DIS 固件包含：

@@ -37,9 +37,20 @@ final class VehicleBleClient {
         void onProgress(int percent, int packetIndex, int packetCount);
     }
 
+    interface McuOtaListener {
+        void onStage(String message);
+
+        void onProgress(int percent, int packetIndex, int packetCount);
+    }
+
+    /** MCU 主控在售后 App 里的统一逻辑地址；0x02 = 电摩/新平台 MCU，0x20/0x21 = 滑板车 ESC。 */
+    static final int[] MCU_ADDRESS_CANDIDATES = {0x02, 0x20, 0x21};
+
     private static final int DIS_BOARD_ID = 0x01;
     private static final int TFT_BOARD_ID = 0x23;
     private static final int PROTOCOL2_BT_ID = 0x3E;
+    private static final int CMD_READ = 1;
+    private static final int CMD_READ_ACK = 4;
     private static final int CMD_IAP_BEGIN = 7;
     private static final int CMD_IAP_WRITE = 8;
     private static final int CMD_IAP_CRC = 9;
@@ -47,6 +58,14 @@ final class VehicleBleClient {
     private static final int CMD_WRITE_NR = 3;
     private static final int DIS_HANDLE_RGB1_INDEX = 142;
     private static final int DIS_HANDLE_RGB2_INDEX = 157;
+    private static final int MCU_VERSION_INDEX = 0x28;
+    private static final int MCU_PN_INDEX = 0x10;
+    private static final int MCU_IAP_LENGTH = 128;
+    private static final int MCU_BEGIN_TIMEOUT_MS = 8000;
+    private static final int MCU_WRITE_TIMEOUT_MS = 6000;
+    private static final int MCU_CRC_TIMEOUT_MS = 8000;
+    private static final long MCU_RESET_SETTLE_MS = 3000;
+    private static final int MCU_PROBE_TIMEOUT_MS = 900;
     private static final int DIS_IAP_LENGTH = 128;
     private static final int TFT_IAP_LENGTH = 128;
     private static final int TFT_SMALL_PACKET_INTERVAL_MS = 10;
@@ -598,6 +617,118 @@ final class VehicleBleClient {
         return result;
     }
 
+    /**
+     * MCU 主控刷写。流程对齐售后 App 的 IAP 引擎（trans_mode=1）：
+     * BEGIN(7) 仅 4 字节长度 → WRITE(8) 定长 128 字节、末包补零 → CRC(9) 16 位补和 → RESET(10)。
+     * MCU 在售后配置里 reset=true，会自行重启，刷完掉线属正常现象。
+     */
+    CompletableFuture<Void> startMcuOta(
+            int boardId,
+            byte[] firmware,
+            McuOtaListener otaListener
+    ) {
+        if (!authenticated) {
+            return failedVoid("车辆尚未完成 Encryption2 认证");
+        }
+        if (otaInProgress) {
+            return failedVoid("已有 OTA 或诊断操作正在执行");
+        }
+        if (firmware == null || firmware.length == 0) {
+            return failedVoid("MCU 固件为空");
+        }
+        if (firmware.length < 1024) {
+            return failedVoid("MCU 固件过小，疑似选错文件");
+        }
+
+        otaInProgress = true;
+        CompletableFuture<Void> result = new CompletableFuture<>();
+        Thread thread = new Thread(() -> {
+            try {
+                runMcuOta(boardId, firmware, otaListener);
+                result.complete(null);
+            } catch (Throwable error) {
+                result.completeExceptionally(error);
+            } finally {
+                otaInProgress = false;
+            }
+        }, "ninebot-mcu-ota");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    /** 逐个探测售后 App 使用的 MCU 逻辑地址，返回第一个回应的地址与版本/PN。 */
+    CompletableFuture<McuProbe> probeMcu() {
+        if (!authenticated) {
+            return failedMcuProbe("车辆尚未完成 Encryption2 认证");
+        }
+        if (otaInProgress) {
+            return failedMcuProbe("已有 OTA 或诊断操作正在执行");
+        }
+
+        otaInProgress = true;
+        CompletableFuture<McuProbe> result = new CompletableFuture<>();
+        Thread thread = new Thread(() -> {
+            try {
+                McuProbe found = null;
+                for (int candidate : MCU_ADDRESS_CANDIDATES) {
+                    byte[] version = tryReadRegister(candidate, MCU_VERSION_INDEX, 2);
+                    if (version == null || version.length < 2) {
+                        continue;
+                    }
+                    byte[] pn = tryReadRegister(candidate, MCU_PN_INDEX, 14);
+                    found = new McuProbe(candidate, version, pn);
+                    break;
+                }
+                result.complete(found);
+            } catch (Throwable error) {
+                result.completeExceptionally(error);
+            } finally {
+                otaInProgress = false;
+            }
+        }, "ninebot-mcu-probe");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    private CompletableFuture<McuProbe> failedMcuProbe(String message) {
+        CompletableFuture<McuProbe> result = new CompletableFuture<>();
+        result.completeExceptionally(new IllegalStateException(message));
+        return result;
+    }
+
+    private byte[] tryReadRegister(int boardId, int index, int length) {
+        byte[][] payloads = {new byte[]{(byte) length}, new byte[0]};
+        for (byte[] payload : payloads) {
+            try {
+                Pending request = newPending(
+                        frame -> frame.length >= 7
+                                && frame[3] == (boardId & 0xFF)
+                                && frame[4] == PROTOCOL2_BT_ID
+                                && (frame[5] == CMD_READ || frame[5] == CMD_READ_ACK)
+                                && ((frame[6] & 0xFF) == (index & 0xFF)
+                                || (frame[6] & 0xFF) == 0),
+                        MCU_PROBE_TIMEOUT_MS,
+                        false,
+                        false
+                );
+                sendEncryptedRequest(
+                        buildBoardPlainFrame(boardId, CMD_READ, index, payload),
+                        request
+                );
+                byte[] response = request.future.get();
+                byte[] data = iapPayload(response);
+                if (data.length > 0) {
+                    return data;
+                }
+            } catch (Exception ignored) {
+                // 该地址/该帧型无应答：继续尝试下一种
+            }
+        }
+        return null;
+    }
+
     private void runTftOta(byte[] firmware, TftOtaListener otaListener) throws Exception {
         MessageDigest md5 = MessageDigest.getInstance("MD5");
         byte[] firmwareMd5 = md5.digest(firmware);
@@ -834,6 +965,103 @@ final class VehicleBleClient {
         otaListener.onStage("DIS OTA 完成；若蓝牙断开，等待仪表重启");
     }
 
+    private void runMcuOta(int boardId, byte[] firmware, McuOtaListener otaListener)
+            throws Exception {
+        int crc = calculateIapCrc(firmware) & 0xFFFF;
+        int packetCount = (firmware.length + MCU_IAP_LENGTH - 1) / MCU_IAP_LENGTH;
+        otaListener.onStage(
+                "MCU OTA：地址 0x" + String.format(Locale.US, "%02X", boardId)
+                        + "，trans_mode=1，IAP BEGIN，size=" + firmware.length
+                        + "，packets=" + packetCount
+        );
+
+        byte[] beginPayload = ByteBuffer.allocate(4)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(firmware.length)
+                .array();
+        byte[] beginResponse = sendBoardIapAndWait(
+                boardId,
+                CMD_IAP_BEGIN,
+                0,
+                beginPayload,
+                MCU_BEGIN_TIMEOUT_MS,
+                "MCU IAP BEGIN",
+                -1,
+                false
+        );
+        requireIapSuccess(beginResponse, "MCU IAP BEGIN");
+
+        int retryCount = 0;
+        for (int packetIndex = 0; packetIndex < packetCount; packetIndex++) {
+            int offset = packetIndex * MCU_IAP_LENGTH;
+            int length = Math.min(MCU_IAP_LENGTH, firmware.length - offset);
+            byte[] chunk = Arrays.copyOfRange(firmware, offset, offset + length);
+            if (chunk.length < MCU_IAP_LENGTH) {
+                // 售后 App 对电机类部件按定长帧发送，末包补零
+                chunk = Arrays.copyOf(chunk, MCU_IAP_LENGTH);
+            }
+
+            byte[] response = sendBoardIapAndWait(
+                    boardId,
+                    CMD_IAP_WRITE,
+                    packetIndex & 0xFF,
+                    chunk,
+                    MCU_WRITE_TIMEOUT_MS,
+                    "MCU IAP WRITE " + packetIndex,
+                    -1,
+                    false
+            );
+            int status = response[6] & 0xFF;
+            if (status == 5 && retryCount < 5) {
+                retryCount++;
+                packetIndex--;
+                otaListener.onStage(
+                        "MCU 请求重传，第 " + (packetIndex + 1)
+                                + " 包，重试 " + retryCount + "/5"
+                );
+                continue;
+            }
+            if (status != 0) {
+                throw new IllegalStateException(
+                        "MCU IAP WRITE 失败，status=" + status
+                                + "，packet=" + packetIndex
+                );
+            }
+
+            retryCount = 0;
+            int completed = packetIndex + 1;
+            int percent = Math.min(99, (int) (completed * 100L / packetCount));
+            otaListener.onProgress(percent, completed, packetCount);
+        }
+
+        otaListener.onStage("MCU 分包完成，发送 IAP CRC 0x"
+                + String.format(Locale.US, "%04X", crc));
+        // 售后 App 只写 16 位补和，高两字节保持 0
+        byte[] crcPayload = new byte[]{
+                (byte) (crc & 0xFF),
+                (byte) ((crc >>> 8) & 0xFF),
+                0,
+                0
+        };
+        byte[] crcResponse = sendBoardIapAndWait(
+                boardId,
+                CMD_IAP_CRC,
+                0,
+                crcPayload,
+                MCU_CRC_TIMEOUT_MS,
+                "MCU IAP CRC",
+                -1,
+                false
+        );
+        requireIapSuccess(crcResponse, "MCU IAP CRC");
+
+        otaListener.onStage("MCU IAP CRC 成功，发送 IAP RESET（MCU 会自行重启）");
+        sendBoardIapNoWait(boardId, CMD_IAP_RESET, 0, new byte[]{0});
+        Thread.sleep(MCU_RESET_SETTLE_MS);
+        otaListener.onProgress(100, packetCount, packetCount);
+        otaListener.onStage("MCU OTA 完成；若蓝牙断开，等车辆重启后重连");
+    }
+
     private byte[] sendBoardIapAndWait(
             int boardId,
             int command,
@@ -843,6 +1071,25 @@ final class VehicleBleClient {
             String stage,
             int minimumAckIndex
     ) throws Exception {
+        return sendBoardIapAndWait(
+                boardId, command, index, data, timeoutMs, stage, minimumAckIndex, true
+        );
+    }
+
+    /**
+     * MCU 刷写使用软超时：目标地址写错时只让这一步失败，不断开 BLE，
+     * 便于用户改地址后直接重试。
+     */
+    private byte[] sendBoardIapAndWait(
+            int boardId,
+            int command,
+            int index,
+            byte[] data,
+            int timeoutMs,
+            String stage,
+            int minimumAckIndex,
+            boolean disconnectOnTimeout
+    ) throws Exception {
         Pending request = newPending(
                 frame -> frame.length >= 7
                         && frame[3] == (boardId & 0xFF)
@@ -850,7 +1097,8 @@ final class VehicleBleClient {
                         && isIapAckCommand(frame[5])
                         && isMatchingIapAck(frame, minimumAckIndex),
                 timeoutMs,
-                false
+                false,
+                disconnectOnTimeout
         );
         try {
             sendEncryptedRequest(
@@ -1190,6 +1438,19 @@ final class VehicleBleClient {
     }
 
     private synchronized Pending newPending(FramePredicate predicate, long timeoutMs, boolean initial) {
+        return newPending(predicate, timeoutMs, initial, true);
+    }
+
+    /**
+     * @param disconnectOnTimeout 售后 App 的探测命令不把超时当成链路故障；
+     *                            false 时只让本次请求失败，保持 BLE 连接。
+     */
+    private synchronized Pending newPending(
+            FramePredicate predicate,
+            long timeoutMs,
+            boolean initial,
+            boolean disconnectOnTimeout
+    ) {
         if (gatt == null || scheduler.isShutdown()) {
             throw new IllegalStateException("Bluetooth disconnected");
         }
@@ -1200,11 +1461,19 @@ final class VehicleBleClient {
         pending = request;
         request.timeout = scheduler.schedule(() -> {
             synchronized (VehicleBleClient.this) {
-                if (pending == request) {
-                    listener.onLog("车辆响应超时，已断开连接");
-                    disconnect("车辆响应超时，已断开连接",
-                            new TimeoutException("车辆响应超时；连接已停止以确保状态确定"));
+                if (pending != request) {
+                    return;
                 }
+                if (!disconnectOnTimeout) {
+                    pending = null;
+                    request.future.completeExceptionally(
+                            new TimeoutException("车辆无应答（探测器超时）")
+                    );
+                    return;
+                }
+                listener.onLog("车辆响应超时，已断开连接");
+                disconnect("车辆响应超时，已断开连接",
+                        new TimeoutException("车辆响应超时；连接已停止以确保状态确定"));
             }
         }, timeoutMs, TimeUnit.MILLISECONDS);
         return request;
@@ -1574,6 +1843,18 @@ final class VehicleBleClient {
             this.authParameter = authParameter;
             this.serialBytes = serialBytes;
             this.serial = serial;
+        }
+    }
+
+    static final class McuProbe {
+        final int boardId;
+        final byte[] versionRaw;
+        final byte[] pnRaw;
+
+        McuProbe(int boardId, byte[] versionRaw, byte[] pnRaw) {
+            this.boardId = boardId;
+            this.versionRaw = versionRaw == null ? new byte[0] : versionRaw;
+            this.pnRaw = pnRaw == null ? new byte[0] : pnRaw;
         }
     }
 

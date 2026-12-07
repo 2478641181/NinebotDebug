@@ -1,7 +1,0 @@
-{
-  "versionCode": 71,
-  "versionName": "2.8.0",
-  "minSupportedVersionCode": 0,
-  "downloadUrl": "https://github.com/EVWD1337/NinebotDebug/releases/download/v2.8.0/NinebotDebug-v2.8.0.apk",
-  "releaseNotes": "- 恢复启动版本检测，修复下载跳转与返回流程\n- 保留 FZ330 固件及 2.8.0 界面更新\nGitHub 发布页：https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.8.0"
-}
