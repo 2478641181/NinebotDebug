@@ -87,6 +87,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private Button selectMcuFirmwareButton;
     private Button writeMcuButton;
     private TextView mcuFirmwareInfo;
+    private Button mcuSchemeButton;
+    private int mcuScheme = VehicleBleClient.MCU_MODE_AUTO;
     private byte[] selectedMcuFirmware;
     private String selectedMcuFirmwareName;
     private String selectedMcuFirmwareSha256;
@@ -518,6 +520,13 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         mcuFirmwareInfo.setLineSpacing(dp(3), 1f);
         mcuFirmwareInfo.setPadding(dp(6), dp(2), dp(6), dp(10));
         mcuCard.addView(mcuFirmwareInfo);
+
+        mcuSchemeButton = createActionButton(
+                "刷写方案 · " + mcuSchemeLabel(mcuScheme), false
+        );
+        mcuSchemeButton.setEnabled(false);
+        mcuSchemeButton.setOnClickListener(view -> showMcuSchemePicker());
+        addAction(mcuCard, mcuSchemeButton, 6);
 
         mcuTargetButton = createActionButton("MCU 地址 · 0x02", false);
         mcuTargetButton.setEnabled(false);
@@ -1430,10 +1439,47 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 : selectedMcuFirmwareSha256.substring(0, 16) + "…");
         mcuFirmwareInfo.setText(String.format(
                 Locale.US,
-                "%s\n目标：0x%02X（探测可自动识别）",
+                "%s\n目标：0x%02X · 方案：%s",
                 file,
-                mcuTargetAddress
+                mcuTargetAddress,
+                mcuSchemeLabel(mcuScheme)
         ));
+    }
+
+    private void showMcuSchemePicker() {
+        final String[] labels = {
+                "自动（先分块后平铺）",
+                "机械师2 · 128B 平铺",
+                "N370C · 4096 分块"
+        };
+        int checked = mcuScheme == VehicleBleClient.MCU_MODE_MAXXIM
+                ? 1 : mcuScheme == VehicleBleClient.MCU_MODE_N370C ? 2 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle("MCU 刷写方案")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    mcuScheme = which == 1
+                            ? VehicleBleClient.MCU_MODE_MAXXIM
+                            : which == 2
+                            ? VehicleBleClient.MCU_MODE_N370C
+                            : VehicleBleClient.MCU_MODE_AUTO;
+                    mcuSchemeButton.setText(
+                            "刷写方案 · " + mcuSchemeLabel(mcuScheme)
+                    );
+                    updateMcuFirmwareInfo();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static String mcuSchemeLabel(int scheme) {
+        if (scheme == VehicleBleClient.MCU_MODE_MAXXIM) {
+            return "机械师2 · 128B 平铺";
+        }
+        if (scheme == VehicleBleClient.MCU_MODE_N370C) {
+            return "N370C · 4096 分块";
+        }
+        return "自动";
     }
 
     private void confirmMcuOta() {
@@ -1451,6 +1497,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         }
         String target = String.format(Locale.US, "MCU 板 0x%02X", mcuTargetAddress);
         String message = "目标：" + target
+                + "\n方案：" + mcuSchemeLabel(mcuScheme)
                 + "\n文件：" + selectedMcuFirmwareName
                 + "\n大小：" + selectedMcuFirmware.length + " 字节"
                 + "\n\n刷写期间必须保持车辆上电，不得锁车或断开蓝牙。"
@@ -1478,13 +1525,15 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         status("MCU OTA：准备 IAP BEGIN…");
         reportView.append(String.format(
                 Locale.US,
-                "\n[MCU OTA] size=%d\ntarget=0x%02X\ntrans_mode=1",
+                "\n[MCU OTA] size=%d\ntarget=0x%02X\nscheme=%s",
                 firmware.length,
-                mcuTargetAddress
+                mcuTargetAddress,
+                mcuSchemeLabel(mcuScheme)
         ));
         client.startMcuOta(
                 mcuTargetAddress,
                 firmware,
+                mcuScheme,
                 new VehicleBleClient.McuOtaListener() {
                     @Override
                     public void onStage(String message) {
@@ -2205,6 +2254,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         mcuTargetButton.setEnabled(
                 connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
         );
+        mcuSchemeButton.setEnabled(
+                connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
+        );
         mcuProbeButton.setEnabled(
                 connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
         );
@@ -2228,6 +2280,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             selectTftFirmwareButton.setEnabled(false);
             writeSelectedTftButton.setEnabled(false);
             mcuTargetButton.setEnabled(false);
+            mcuSchemeButton.setEnabled(false);
             mcuProbeButton.setEnabled(false);
             selectMcuFirmwareButton.setEnabled(false);
             writeMcuButton.setEnabled(false);

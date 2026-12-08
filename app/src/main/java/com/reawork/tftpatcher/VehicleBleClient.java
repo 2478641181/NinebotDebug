@@ -623,13 +623,19 @@ final class VehicleBleClient {
     }
 
     /**
-     * MCU 主控刷写。流程对齐售后 App 的 IAP 引擎（trans_mode=1）：
-     * BEGIN(7) 仅 4 字节长度 → WRITE(8) 定长 128 字节、末包补零 → CRC(9) 16 位补和 → RESET(10)。
-     * MCU 在售后配置里 reset=true，会自行重启，刷完掉线属正常现象。
+     * MCU 主控刷写。方案由调用方选择：
+     * 机械师2 / 老平台 = MCU_MODE_MAXXIM（trans_mode=1，128 字节平铺）；
+     * N370C / motor 平台 = MCU_MODE_N370C（translate_mode=2，4096 分块）；
+     * MCU_MODE_AUTO 先试分块再回退平铺。
      */
+    static final int MCU_MODE_AUTO = 0;
+    static final int MCU_MODE_MAXXIM = 1;
+    static final int MCU_MODE_N370C = 2;
+
     CompletableFuture<Void> startMcuOta(
             int boardId,
             byte[] firmware,
+            int scheme,
             McuOtaListener otaListener
     ) {
         if (!authenticated) {
@@ -649,7 +655,7 @@ final class VehicleBleClient {
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread thread = new Thread(() -> {
             try {
-                runMcuOta(boardId, firmware, otaListener);
+                runMcuOta(boardId, firmware, scheme, otaListener);
                 result.complete(null);
             } catch (Throwable error) {
                 result.completeExceptionally(error);
@@ -970,24 +976,39 @@ final class VehicleBleClient {
         otaListener.onStage("DIS OTA 完成；若蓝牙断开，等待仪表重启");
     }
 
-    private void runMcuOta(int boardId, byte[] firmware, McuOtaListener otaListener)
-            throws Exception {
-        // 售后 App 按设备类型选传输方式：motor 类（电摩/新平台）走 SDK 的
-        // translate_mode=2（4096 字节分块，块内 16 位补和）；老平台 MCU 走
-        // trans_mode=1（128 字节定长平铺）。两种包内布局不同，CRC 也都对不上
-        // 时按顺序重试。
+    private void runMcuOta(
+            int boardId,
+            byte[] firmware,
+            int scheme,
+            McuOtaListener otaListener
+    ) throws Exception {
+        // 售后 App 按设备类型选传输方式：机械师2 / 老平台走 trans_mode=1
+        // （128 字节定长平铺）；N370C / motor 类走 translate_mode=2
+        // （4096 字节分块）。两者包内布局不同，选错就会在 CRC 阶段被拒。
+        int[] modes;
+        if (scheme == MCU_MODE_MAXXIM) {
+            modes = new int[]{MCU_TRANS_MODE_FLAT};
+        } else if (scheme == MCU_MODE_N370C) {
+            modes = new int[]{MCU_TRANS_MODE_BLOCK};
+        } else {
+            modes = new int[]{MCU_TRANS_MODE_BLOCK, MCU_TRANS_MODE_FLAT};
+        }
+
         String lastFailure = null;
-        int[] modes = {MCU_TRANS_MODE_BLOCK, MCU_TRANS_MODE_FLAT};
-        for (int mode : modes) {
+        for (int index = 0; index < modes.length; index++) {
+            int mode = modes[index];
             try {
                 runMcuOtaOnce(boardId, firmware, mode, otaListener);
                 return;
             } catch (IllegalStateException error) {
                 lastFailure = safeMessage(error);
-                otaListener.onStage(
-                        "trans_mode=" + mode + " 未通过（" + lastFailure + "），换另一种布局重试"
-                );
-                Thread.sleep(1200);
+                if (index + 1 < modes.length) {
+                    otaListener.onStage(
+                            "trans_mode=" + mode + " 未通过（" + lastFailure
+                                    + "），换另一种布局重试"
+                    );
+                    Thread.sleep(1200);
+                }
             }
         }
         throw new IllegalStateException(
