@@ -967,9 +967,6 @@ final class VehicleBleClient {
 
     private void runMcuOta(int boardId, byte[] firmware, McuOtaListener otaListener)
             throws Exception {
-        // 售后 App 用 w(u) = ~sum(u)（32 位补和）直接写 4 字节小端，
-        // 不能截断成 16 位，否则 CRC 阶段被设备拒绝（status=8）。
-        int crc = calculateIapCrc(firmware);
         int packetCount = (firmware.length + MCU_IAP_LENGTH - 1) / MCU_IAP_LENGTH;
         otaListener.onStage(
                 "MCU OTA：地址 0x" + String.format(Locale.US, "%02X", boardId)
@@ -1039,30 +1036,69 @@ final class VehicleBleClient {
         otaListener.onStage("MCU 分包完成，等待设备写入 flash…");
         // 售后 App 在最后一包与 CRC 之间固定等 1s，让 MCU 完成页编程
         Thread.sleep(1000);
-        otaListener.onStage("MCU 发送 IAP CRC 0x"
-                + String.format(Locale.US, "%08X", crc));
-        // 32 位补和，4 字节小端（与 DIS 一致）
-        byte[] crcPayload = ByteBuffer.allocate(4)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(crc)
-                .array();
-        byte[] crcResponse = sendBoardIapAndWait(
-                boardId,
-                CMD_IAP_CRC,
-                0,
-                crcPayload,
-                MCU_CRC_TIMEOUT_MS,
-                "MCU IAP CRC",
-                -1,
-                false
-        );
-        int crcStatus = crcResponse == null || crcResponse.length < 7
-                ? -1 : (crcResponse[6] & 0xFF);
-        if (crcStatus != 0) {
+
+        int sum = 0;
+        for (byte value : firmware) {
+            sum += value & 0xFF;
+        }
+        // 设备对不同长度/补和的 CRC 返回不同 status（实测 4 字节→3、2 字节→8），
+        // 先按售后 App 的 32 位补和发送，被拒则依次穷举其余编码。
+        int[][] candidates = {
+                {4, ~sum},
+                {2, ~sum},
+                {2, sum},
+                {4, sum}
+        };
+        String[] labels = {
+                "4B 补和 ~sum",
+                "2B 补和 ~sum",
+                "2B 原和 sum",
+                "4B 原和 sum"
+        };
+
+        StringBuilder tried = new StringBuilder();        boolean crcAccepted = false;
+        for (int index = 0; index < candidates.length; index++) {
+            int width = candidates[index][0];
+            int value = candidates[index][1];
+            byte[] crcPayload = new byte[width];
+            for (int offset = 0; offset < width; offset++) {
+                crcPayload[offset] = (byte) ((value >>> (8 * offset)) & 0xFF);
+            }
+            String hexPayload = McuIdentity.hex(crcPayload);
+            otaListener.onStage("MCU IAP CRC 尝试 " + (index + 1) + "/"
+                    + candidates.length + "：" + labels[index] + " → " + hexPayload);
+            int status;
+            try {
+                byte[] crcResponse = sendBoardIapAndWait(
+                        boardId,
+                        CMD_IAP_CRC,
+                        0,
+                        crcPayload,
+                        MCU_CRC_TIMEOUT_MS,
+                        "MCU IAP CRC(" + labels[index] + ")",
+                        -1,
+                        false
+                );
+                status = crcResponse == null || crcResponse.length < 7
+                        ? -1 : (crcResponse[6] & 0xFF);
+            } catch (Exception error) {
+                status = -2;
+            }
+            tried.append(labels[index]).append("=").append(status).append(" ");
+            if (status == 0) {
+                crcAccepted = true;
+                otaListener.onStage("MCU IAP CRC 通过（" + labels[index] + "）");
+                break;
+            }
+            otaListener.onStage("MCU IAP CRC " + labels[index]
+                    + " 被拒，status=" + status);
+        }
+
+        if (!crcAccepted) {
             throw new IllegalStateException(
-                    "MCU IAP CRC 被设备拒绝，status=" + crcStatus
+                    "MCU IAP CRC 被设备拒绝：" + tried.toString().trim()
                             + "（镜像已写入但未提交，设备仍在 bootloader；"
-                            + "请重试或将 CRC 语义改为 32 位补和）"
+                            + "请断电重启后重烧，并把上述编码结果告知开发者）"
             );
         }
 
