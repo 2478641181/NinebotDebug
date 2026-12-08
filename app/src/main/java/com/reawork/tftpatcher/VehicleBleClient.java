@@ -967,7 +967,9 @@ final class VehicleBleClient {
 
     private void runMcuOta(int boardId, byte[] firmware, McuOtaListener otaListener)
             throws Exception {
-        int crc = calculateIapCrc(firmware) & 0xFFFF;
+        // 售后 App 用 w(u) = ~sum(u)（32 位补和）直接写 4 字节小端，
+        // 不能截断成 16 位，否则 CRC 阶段被设备拒绝（status=8）。
+        int crc = calculateIapCrc(firmware);
         int packetCount = (firmware.length + MCU_IAP_LENGTH - 1) / MCU_IAP_LENGTH;
         otaListener.onStage(
                 "MCU OTA：地址 0x" + String.format(Locale.US, "%02X", boardId)
@@ -1034,15 +1036,16 @@ final class VehicleBleClient {
             otaListener.onProgress(percent, completed, packetCount);
         }
 
-        otaListener.onStage("MCU 分包完成，发送 IAP CRC 0x"
-                + String.format(Locale.US, "%04X", crc));
-        // 售后 App 只写 16 位补和，高两字节保持 0
-        byte[] crcPayload = new byte[]{
-                (byte) (crc & 0xFF),
-                (byte) ((crc >>> 8) & 0xFF),
-                0,
-                0
-        };
+        otaListener.onStage("MCU 分包完成，等待设备写入 flash…");
+        // 售后 App 在最后一包与 CRC 之间固定等 1s，让 MCU 完成页编程
+        Thread.sleep(1000);
+        otaListener.onStage("MCU 发送 IAP CRC 0x"
+                + String.format(Locale.US, "%08X", crc));
+        // 32 位补和，4 字节小端（与 DIS 一致）
+        byte[] crcPayload = ByteBuffer.allocate(4)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(crc)
+                .array();
         byte[] crcResponse = sendBoardIapAndWait(
                 boardId,
                 CMD_IAP_CRC,
@@ -1053,7 +1056,15 @@ final class VehicleBleClient {
                 -1,
                 false
         );
-        requireIapSuccess(crcResponse, "MCU IAP CRC");
+        int crcStatus = crcResponse == null || crcResponse.length < 7
+                ? -1 : (crcResponse[6] & 0xFF);
+        if (crcStatus != 0) {
+            throw new IllegalStateException(
+                    "MCU IAP CRC 被设备拒绝，status=" + crcStatus
+                            + "（镜像已写入但未提交，设备仍在 bootloader；"
+                            + "请重试或将 CRC 语义改为 32 位补和）"
+            );
+        }
 
         otaListener.onStage("MCU IAP CRC 成功，发送 IAP RESET（MCU 会自行重启）");
         sendBoardIapNoWait(boardId, CMD_IAP_RESET, 0, new byte[]{0});
